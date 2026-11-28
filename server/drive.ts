@@ -884,7 +884,7 @@ export async function inboxFolders(env: Env): Promise<InboxFolder[]> {
   const rows = await all<DriveFolderRow>(
     env.DB,
     "SELECT * FROM drive_folders WHERE state IN ('waiting','importing','failed') OR (state = 'imported' AND updated > ?) ORDER BY CASE state WHEN 'importing' THEN 0 WHEN 'failed' THEN 1 WHEN 'waiting' THEN 2 ELSE 3 END, modified DESC, path, name LIMIT 600",
-    now() - 24 * 3600 * 1000,
+    now() - 14 * 24 * 3600 * 1000,
   );
   const rules = await driveRules(env);
   return rows.map(({ plan, tracker_state, tracker_info, ...r }) => {
@@ -956,7 +956,7 @@ export async function saveFolderPlan(
   folderId: string,
   plan: FolderPlan,
   skills: string[],
-): Promise<{ files: number; choices: number }> {
+): Promise<{ files: number; choices: number; reopened: boolean }> {
   const row = await first<DriveFolderRow>(
     env.DB,
     "SELECT * FROM drive_folders WHERE id = ?",
@@ -964,9 +964,12 @@ export async function saveFolderPlan(
   );
   const creds = await resolveDriveAuth(env);
   if (!row) throw new StudioError("That folder is no longer in the inbox.", 404);
-  if (row.state !== "waiting" && row.state !== "failed")
-    throw new StudioError("This folder was already approved; change skills inside its batch.", 409);
+  if (row.state === "importing")
+    throw new StudioError("This folder is still being copied. Try again in a minute.", 409);
   if (!creds) throw new StudioError("Sign in with Google first.", 428);
+  // Choosing again on a folder that already ran puts it back in the inbox for another go.
+  const reopened = row.state !== "waiting" && row.state !== "failed";
+  if (reopened) await reuseFolder(env, row.id);
   for (const choice of Object.values(plan))
     if (choice !== "" && choice !== "*" && !skills.includes(choice))
       throw new StudioError(`There is no skill called "${choice.slice(0, 40)}".`);
@@ -985,7 +988,7 @@ export async function saveFolderPlan(
     now(),
     row.id,
   );
-  return { files: photos.length, choices: Object.keys(tidy).length };
+  return { files: photos.length, choices: Object.keys(tidy).length, reopened };
 }
 
 /** The settings a delivery starts with: the last batch that used this skill, else the defaults. */
@@ -1082,6 +1085,28 @@ export async function approveFolder(
     throw e;
   }
   return batchId;
+}
+
+/**
+ * Puts a folder that was already approved back in the inbox, so it can be approved again (with
+ * another skill, or other photos). The batch made the first time stays as it is; the next
+ * approval makes a new one.
+ */
+export async function reuseFolder(env: Env, folderId: string): Promise<void> {
+  const row = await first<DriveFolderRow>(
+    env.DB,
+    "SELECT * FROM drive_folders WHERE id = ?",
+    folderId,
+  );
+  if (!row) throw new StudioError("That folder is no longer in the inbox.", 404);
+  if (row.state === "importing")
+    throw new StudioError("This folder is still being copied. Try again in a minute.", 409);
+  await run(
+    env.DB,
+    "UPDATE drive_folders SET state = 'waiting', batch = NULL, imported = 0, skipped = 0, error = NULL, updated = ? WHERE id = ? AND state IN ('imported','failed','skipped','gone')",
+    now(),
+    folderId,
+  );
 }
 
 /** Skips every waiting folder under one place in the tree ("October", or one day's drop). */

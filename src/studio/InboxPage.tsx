@@ -83,11 +83,14 @@ export default function InboxPage({
   skills,
   admin,
   onOpenBatch,
+  onUpload,
   onCount,
 }: {
   skills: SkillInfo[];
   admin: boolean;
   onOpenBatch: (id: string) => void;
+  /** Starts a batch from files on this computer instead of from Drive. */
+  onUpload: () => void;
   onCount: (waiting: number) => void;
 }) {
   const [state, setState] = useState<DriveState | null>(null);
@@ -173,6 +176,11 @@ export default function InboxPage({
               Connect a Google Drive folder once. Every delivery folder dropped into it waits here
               for your approval before anything is generated.
             </p>
+          </div>
+          <div className="nx-right">
+            <button className="nx-btn" onClick={onUpload}>
+              Upload my own files
+            </button>
           </div>
           <div className="nx-right"></div>
         </div>
@@ -427,6 +435,9 @@ export default function InboxPage({
           </p>
         </div>
         <div className="nx-right">
+          <button className="nx-btn" onClick={onUpload}>
+            Upload my own files
+          </button>
           <span className="nx-muted">Checked {ago(state.lastSync)}</span>
           <button
             className="nx-btn"
@@ -680,6 +691,26 @@ export default function InboxPage({
                               Open batch
                             </button>
                           )}
+                          <button
+                            className="nx-btn"
+                            disabled={busy === f.id}
+                            title="Puts the folder back in the inbox. Approving it again makes a new batch; this one stays."
+                            onClick={() =>
+                              void act(
+                                f.id,
+                                () => post("/api/studio/drive/again", { folder: f.id }),
+                                `${f.name} is back in the inbox. Choose a skill and approve it again.`,
+                              )
+                            }
+                          >
+                            Use again
+                          </button>
+                          <button
+                            className="nx-btn nx-quiet"
+                            onClick={() => setLooking({ id: f.id, name: f.name, skill })}
+                          >
+                            See all photos
+                          </button>
                         </div>
                       )}
                       {f.error && <div className="nx-alert">{f.error}</div>}

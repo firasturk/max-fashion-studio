@@ -235,7 +235,9 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
   const [draft, setDraft] = useState<Config | null>(null);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [savingDraft, setSavingDraft] = useState(false);
-  const { batch, sources, tasks, active, open, action, remove } = useBatch();
+  const { batch, sources, tasks, active, open, close, action, remove } = useBatch();
+  /** A batch being put together from files on this computer, before it is saved. */
+  const [creating, setCreating] = useState(false);
 
   const loadState = useCallback(async () => {
     try {
@@ -426,6 +428,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
     setOpeningId(id);
     try {
       await open(id);
+      setCreating(false);
       setTab("results");
       setPage("studio");
     } catch (e) {
@@ -450,10 +453,24 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
     }
   }
 
-  // The workbench only shows an open batch: photos come in through the Drive inbox.
+  // The workbench shows an open batch, or a new one being put together from your own files.
   useEffect(() => {
-    if (page === "studio" && !batch && !openingId) setPage("running");
-  }, [page, batch, openingId]);
+    if (page === "studio" && !batch && !openingId && !creating) setPage("running");
+  }, [page, batch, openingId, creating]);
+
+  /** Photos from this computer instead of from Drive: an empty workbench to drop them into. */
+  function startOwn() {
+    if (uploading) return;
+    close();
+    for (const p of pending) URL.revokeObjectURL(p.url);
+    setPending([]);
+    setBatchName("");
+    setDraft(null);
+    setSelection(new Set());
+    setTab("sources");
+    setCreating(true);
+    setPage("studio");
+  }
 
   async function saveBatch() {
     if (!pending.length || uploading) return;
@@ -496,6 +513,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
       setPending(remaining);
       setProgress(null);
       await open(id);
+      setCreating(false);
       await loadState();
       if (uploaded) {
         toast.success(`${uploaded} originals saved. Ready to generate.`);
@@ -827,17 +845,17 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
             <i>T</i>Tracker
           </button>
         </nav>
-        {batch && (
+        {(batch || creating) && (
           <>
-            <h6>Open batch</h6>
-            <nav className="rail-nav" aria-label="Open batch">
+            <h6>{batch ? "Open batch" : "New batch"}</h6>
+            <nav className="rail-nav" aria-label={batch ? "Open batch" : "New batch"}>
               <button
                 className={page === "studio" ? "active" : ""}
                 onClick={() => setPage("studio")}
-                title={batch.name}
+                title={batch?.name ?? "Your own files"}
               >
                 <i>B</i>
-                <span className="rail-clip">{batch.name}</span>
+                <span className="rail-clip">{batch?.name ?? "Your own files"}</span>
               </button>
             </nav>
           </>
@@ -976,6 +994,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
               admin={user.role === "admin"}
               onCount={setInboxCount}
               onOpenBatch={(id) => void openBatch(id)}
+              onUpload={startOwn}
             />
           </Suspense>
         ) : page === "running" || page === "delivered" ? (
@@ -990,6 +1009,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
               onDelete={(b) => void deleteBatchById(b)}
               onReview={() => setPage("review")}
               onRefresh={loadState}
+              onNew={startOwn}
             />
           </Suspense>
         ) : page === "tracker" ? (
@@ -1008,11 +1028,12 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
           <>
             <div className="page-heading">
               <div>
-                <div className="eyebrow">BATCH</div>
-                <h1>{batch?.name ?? "Batch"}</h1>
+                <div className="eyebrow">{batch ? "BATCH" : "NEW BATCH"}</div>
+                <h1>{batch?.name ?? "Your own files"}</h1>
                 <p>
-                  {sources.length} original{sources.length === 1 ? "" : "s"} · {tasks.length} image
-                  {tasks.length === 1 ? "" : "s"}
+                  {batch
+                    ? `${sources.length} original${sources.length === 1 ? "" : "s"} · ${tasks.length} image${tasks.length === 1 ? "" : "s"}`
+                    : "Choose the approach and the skill, then add photos or whole folders from this computer under Originals."}
                 </p>
               </div>
             </div>

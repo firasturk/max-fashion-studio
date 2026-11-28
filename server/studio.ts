@@ -112,6 +112,7 @@ import {
   driveThumb,
   folderPhotos,
   inboxFolders,
+  reuseFolder,
   saveFolderPlan,
   skipFolder,
   skipUnder,
@@ -1559,6 +1560,13 @@ studioRoutes.post("/drive/skip", async (c) => {
   if (path) return c.json({ ok: true, skipped: await skipUnder(c.env, path) });
   if (!folder) throw new StudioError("Say which folder to skip.");
   await skipFolder(c.env, folder);
+  return c.json({ ok: true });
+});
+
+/* A folder that already ran goes back in the inbox, to be approved again as a new batch. */
+studioRoutes.post("/drive/again", async (c) => {
+  const { folder } = await body(c, z.object({ folder: z.string().min(5) }));
+  await reuseFolder(c.env, folder);
   return c.json({ ok: true });
 });
 

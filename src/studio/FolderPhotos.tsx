@@ -103,12 +103,19 @@ export default function FolderPhotos({
   async function save() {
     setBusy(true);
     try {
-      const r = await post<{ files: number; choices: number }>("/api/studio/drive/plan", {
-        folder: folder.id,
-        plan,
-      });
+      const r = await post<{ files: number; choices: number; reopened: boolean }>(
+        "/api/studio/drive/plan",
+        {
+          folder: folder.id,
+          plan,
+        },
+      );
       setSaved(JSON.stringify(plan));
-      toast.success(`Saved: ${r.files} photos will be generated when you approve the folder.`);
+      toast.success(
+        r.reopened
+          ? `Saved. The folder is back in the Inbox: approving it makes a new batch of ${r.files} photos, and the first batch stays.`
+          : `Saved: ${r.files} photos will be generated when you approve the folder.`,
+      );
       onSaved();
       onClose();
     } catch (e) {

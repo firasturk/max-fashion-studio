@@ -42,6 +42,7 @@ export default function PipelinePage({
   onDelete,
   onReview,
   onRefresh,
+  onNew,
 }: {
   view: "running" | "delivered";
   batches: Batch[];
@@ -52,6 +53,8 @@ export default function PipelinePage({
   onDelete: (b: Batch) => void;
   onReview: () => void;
   onRefresh: () => Promise<void> | void;
+  /** Starts a batch from files on this computer. */
+  onNew: () => void;
 }) {
   const [acting, setActing] = useState<string | null>(null);
   const tone = (b: Batch) => {
@@ -178,6 +181,11 @@ export default function PipelinePage({
             billing problems.
           </p>
         </div>
+        <div className="nx-right">
+          <button className="nx-btn" onClick={onNew}>
+            New batch from my files
+          </button>
+        </div>
       </div>
       {open.length ? (
         <div className="nx-runs nx-stagger">
@@ -270,7 +278,7 @@ export default function PipelinePage({
       ) : (
         <div className="nx-empty">
           <b>Nothing is running</b>
-          Approve a folder in the Inbox to start a batch.
+          Approve a folder in the Inbox to start a batch, or upload your own files.
         </div>
       )}
     </div>
