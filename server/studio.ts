@@ -1918,6 +1918,13 @@ studioRoutes.post("/start", async (c) => {
     !(await resolveFalKey(c.env)).key
   )
     throw new StudioError("No image engine is connected. Add an API key in Connection.", 428);
+  // A person pressing Resume is a fresh go: tries used up while the engine was refusing everything
+  // (an unpaid bill, an empty balance) no longer count against the images still waiting.
+  await run(
+    c.env.DB,
+    "UPDATE tasks SET attempts = 0 WHERE batch = ? AND status = 'queued' AND attempts > 0",
+    b.id,
+  );
   await run(
     c.env.DB,
     "UPDATE batches SET state = 'running', last_error = NULL, updated = ? WHERE id = ?",
@@ -1971,7 +1978,7 @@ studioRoutes.post("/retry", async (c) => {
   await run(
     c.env.DB,
     // A failed image gets a freshly written prompt on retry (the cached brief may be what was refused).
-    "UPDATE tasks SET status = 'queued', error = NULL, brief = NULL, updated = ? WHERE batch = ? AND status = 'failed'",
+    "UPDATE tasks SET status = 'queued', error = NULL, brief = NULL, attempts = 0, updated = ? WHERE batch = ? AND status = 'failed'",
     now(),
     b.id,
   );
