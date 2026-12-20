@@ -69,6 +69,10 @@ export interface Config {
   /** Studio backdrop for mode 1 cards 2-5; identical across the set. */
   backdrop: string;
   identity?: string;
+  /** Builder approaches: id of a model-library profile; the outfit is then worn by that model. */
+  twin?: string;
+  /** Library model: hair style for the batch (a listed style id or free words); empty keeps the model's own. */
+  twinHair?: string;
   modelDescription: string;
   center: boolean;
 }
@@ -140,6 +144,11 @@ export function validateConfig(c: Config): string | null {
     return "Skill campaign (new model) needs a real model photo.";
   if (c.mode === "7" && c.input !== "model") return "Creative direction needs a real model photo.";
   return null;
+}
+
+/** A library model is used: only the builder approaches can take one. */
+export function usesTwin(c: Pick<Config, "mode" | "twin">): boolean {
+  return !!c.twin && usesBuilder(c.mode);
 }
 
 /** Whether an uploaded file with this role creates generation tasks under this config. */

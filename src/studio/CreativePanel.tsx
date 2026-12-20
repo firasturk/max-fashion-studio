@@ -34,6 +34,7 @@ import {
   isSkillCampaign,
   usesBuilder,
 } from "@shared/config";
+import { HAIR_STYLES, hairLabel, type ModelInfo } from "@shared/models";
 import type { EngineModel, LookInfo, Preset, SkillInfo, MoodBoardInfo } from "@shared/types";
 
 const COUNTS = Array.from({ length: MAX_COUNT }, (_, i) => String(i + 1));
@@ -674,7 +675,9 @@ export default function CreativePanel({
             />
           </Suspense>
 
-          {config.mode !== "7" && (
+          <ModelChoice config={config} locked={locked} onChange={onChange} />
+
+          {config.mode !== "7" && !config.twin && (
             <>
               <label className="field-label">
                 Generated face (when the reference face is hidden)
@@ -970,5 +973,102 @@ function Section({
       </button>
       {open && <div className="panel-section-body">{children}</div>}
     </section>
+  );
+}
+
+const AS_SHOT = "as-shot";
+const OWN_HAIR = "own";
+const OTHER_HAIR = "other";
+
+/**
+ * Who wears the outfit: the person in each photo (the default) or a model from the model library.
+ * With a library model the team may also name a hair style; makeup always stays natural.
+ */
+function ModelChoice({
+  config,
+  locked,
+  onChange,
+}: {
+  config: Config;
+  locked: boolean;
+  onChange: (patch: Partial<Config>) => void;
+}) {
+  const [models, setModels] = useState<ModelInfo[]>([]);
+  useEffect(() => {
+    get<{ models: ModelInfo[] }>("/api/studio/models")
+      .then((r) => setModels(r.models.filter((m) => m.ready)))
+      .catch(() => setModels([]));
+  }, []);
+  const chosen = models.find((m) => m.id === config.twin);
+  const hair = (config.twinHair ?? "").trim();
+  const listed = HAIR_STYLES.some((h) => h.id === hair);
+  // "In our own words" stays open while the box is empty, so the team can type into it.
+  const [typing, setTyping] = useState(!!hair && !listed);
+  if (!models.length && !config.twin) return null;
+  return (
+    <div className="mdl-choice">
+      <label className="field-label">Model</label>
+      <Picker
+        value={config.twin ?? AS_SHOT}
+        label="Model"
+        disabled={locked}
+        items={[
+          AS_SHOT,
+          ...models.map((m) => m.id),
+          ...(config.twin && !chosen ? [config.twin] : []),
+        ]}
+        render={(v) =>
+          v === AS_SHOT
+            ? "As photographed (keep the person in each photo)"
+            : (models.find((m) => m.id === v)?.name ?? "A model that is no longer in the library")
+        }
+        onChange={(v) =>
+          onChange(v === AS_SHOT ? { twin: undefined, twinHair: undefined } : { twin: v })
+        }
+      />
+      {chosen && (
+        <>
+          <img
+            src={`/api/studio/models/${chosen.id}/file?part=face&w=640&v=${chosen.updated}`}
+            alt={`${chosen.name}, face sheet`}
+            loading="lazy"
+          />
+          <label className="field-label">Hair</label>
+          <Picker
+            value={typing ? OTHER_HAIR : hair || OWN_HAIR}
+            label="Hair"
+            disabled={locked}
+            items={[OWN_HAIR, ...HAIR_STYLES.filter((h) => h.id).map((h) => h.id), OTHER_HAIR]}
+            render={(v) =>
+              v === OWN_HAIR
+                ? `As in the profile${chosen.hair ? ` (${chosen.hair})` : ""}`
+                : v === OTHER_HAIR
+                  ? "In our own words…"
+                  : hairLabel(v)
+            }
+            onChange={(v) => {
+              setTyping(v === OTHER_HAIR);
+              onChange({ twinHair: v === OWN_HAIR || v === OTHER_HAIR ? undefined : v });
+            }}
+          />
+          {typing && (
+            <input
+              className="text-input"
+              disabled={locked}
+              maxLength={160}
+              value={listed ? "" : hair}
+              placeholder="For example: a low braid over one shoulder"
+              aria-label="Hair style in your own words"
+              onChange={(e) => onChange({ twinHair: e.target.value || undefined })}
+            />
+          )}
+          <p className="prompt-tip">
+            Every outfit in this batch is worn by {chosen.name}: the face, the expressions and the
+            body come from the profile, and only what is worn comes from each photo. Makeup stays
+            natural.
+          </p>
+        </>
+      )}
+    </div>
   );
 }

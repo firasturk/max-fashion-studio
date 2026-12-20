@@ -69,6 +69,7 @@ import {
   isNoPrompt,
   NP_BACKGROUNDS,
   NP_POSES,
+  usesTwin,
   type Config,
 } from "@shared/config";
 import { parseDirectionRules, ruleOn } from "@shared/direction-rules";
@@ -87,6 +88,8 @@ import { GoogleImageClient, isGoogleModel } from "./google";
 import { VertexImageClient } from "./vertex";
 import { FAL_MODELS, FalClient, decodeFalHandle, encodeFalHandle, isFalModel } from "./fal";
 import { signObjectUrl } from "./signed";
+import { twinFor } from "./twin";
+import { hairText } from "@shared/models";
 import {
   isChildSubject,
   isContentPolicyError,
@@ -465,6 +468,9 @@ async function storeResultBytes(
         );
         if (firstCard?.output) identity = await outputBytes(env, firstCard);
       }
+      // A library model: the result must show the face of the profile's face sheet.
+      const twin = await twinFor(env, config).catch(() => null);
+      if (twin) identity = await objectBytes(env, twin.keys[0]);
       try {
         qa = googleKey
           ? await reviewWithGoogle(googleKey, ref, result, task.card === FABRIC_CARD, identity)
@@ -810,14 +816,14 @@ async function submitNext(
           : syncEngine && fansOut(env)
             ? await enqueueImage(env, batch, task, token)
             : tOpenai || tGoogle
-            ? await submitOpenAITask(env, batch, cfg, task, token, background)
-            : await submitTask(
-                env,
-                client ?? (await makeClient(env, undefined, cfg.model)),
-                batch,
-                cfg,
-                task,
-              );
+              ? await submitOpenAITask(env, batch, cfg, task, token, background)
+              : await submitTask(
+                  env,
+                  client ?? (await makeClient(env, undefined, cfg.model)),
+                  batch,
+                  cfg,
+                  task,
+                );
       await run(
         env.DB,
         "UPDATE tasks SET request_id = ?, updated = ? WHERE id = ? AND lease = ?",
@@ -1096,6 +1102,7 @@ async function ensureBrief(
     aspectRatio: config.ratio,
     used,
     newModel: config.mode === "8",
+    twin: usesTwin(config) ? { hair: hairText(config.twinHair) } : undefined,
     uploadFraming: framingForSkill(check.framing, skillId),
     memory: await activeMemoryLines(env, skillId),
     visibleGarments: check.garments,
@@ -1668,6 +1675,17 @@ async function referenceBytes(env: Env, id: string): Promise<ImageBytes> {
   return { bytes: await obj.arrayBuffer(), mime: obj.httpMetadata?.contentType || "image/jpeg" };
 }
 
+/** A model sheet as a Higgsfield upload URL, cached in settings (a rebuilt sheet has a new key). */
+async function twinEngineUrl(env: Env, client: HiggsfieldClient, key: string): Promise<string> {
+  const settingName = `twin_url_${key.replace(/[^a-z0-9]/gi, "_")}`;
+  const cached = await getSetting(env, settingName);
+  if (cached) return cached;
+  const img = await objectBytes(env, key);
+  const url = await client.upload(img.bytes, img.mime);
+  await setSetting(env, settingName, url);
+  return url;
+}
+
 /** Reference photo as a Higgsfield upload URL, cached in settings. */
 async function referenceEngineUrl(env: Env, client: HiggsfieldClient, id: string): Promise<string> {
   const settingName = `ref_url_${id}`;
@@ -1771,6 +1789,8 @@ async function promptFor(
           centeringApplies(config, task.card),
           brief.framing,
           pockets,
+          roles.twin ?? 0,
+          hairText(config.twinHair),
         )
       : buildEditorialPrompt(
           brief.prompt,
@@ -1784,6 +1804,7 @@ async function promptFor(
           config.mode === "7",
           backView,
           config.mode === "7" ? await engineRuleFlags(env) : {},
+          hairText(config.twinHair),
         );
     if (child) prompt = sanitizeChildPrompt(prompt);
   } else {
@@ -1816,10 +1837,17 @@ async function submitTask(
     set: false,
     background: false,
     pose: false,
+    twin: 0,
   };
   if (swatchHex) {
     imageUrls.push(await swatchEngineUrl(env, client, swatchHex));
     roles.swatch = true;
+  }
+  // A library model: its sheets follow the outfit photo, before any other reference.
+  const twin = await twinFor(env, config);
+  if (twin) {
+    for (const key of twin.keys) imageUrls.push(await twinEngineUrl(env, client, key));
+    roles.twin = twin.keys.length;
   }
 
   if (config.mode === "3" && config.identity) {
@@ -2007,10 +2035,17 @@ async function submitOpenAITask(
     set: false,
     background: false,
     pose: false,
+    twin: 0,
   };
   if (swatchHex) {
     images.push(await swatchBytes(swatchHex));
     roles.swatch = true;
+  }
+  // A library model: its sheets follow the outfit photo, before any other reference.
+  const twin = await twinFor(env, config);
+  if (twin) {
+    for (const key of twin.keys) images.push(await objectBytes(env, key));
+    roles.twin = twin.keys.length;
   }
 
   if (config.mode === "1" && task.card > 1 && task.card < FABRIC_CARD) {
@@ -2123,7 +2158,9 @@ async function submitOpenAITask(
         null,
       );
       // Where the seconds go, per image: prompt (brief, references), the engine, review and saving.
-      console.log(`[timing] ${task.id} prompt=${promptMs}ms engine=${editMs}ms store=${now() - t2}ms`);
+      console.log(
+        `[timing] ${task.id} prompt=${promptMs}ms engine=${editMs}ms store=${now() - t2}ms`,
+      );
     } catch (e) {
       await settleFailedAttempt(
         env,
@@ -2417,10 +2454,17 @@ async function collectReferenceKeys(
     set: false,
     background: false,
     pose: false,
+    twin: 0,
   };
   if (swatchHex) {
     keys.push(await swatchKey(env, swatchHex));
     roles.swatch = true;
+  }
+  // A library model: its sheets follow the outfit photo, before any other reference.
+  const twin = await twinFor(env, config);
+  if (twin) {
+    keys.push(...twin.keys);
+    roles.twin = twin.keys.length;
   }
   if (config.mode === "1" && task.card > 1 && task.card < FABRIC_CARD) {
     const firstCard = await first<{ output: string | null }>(

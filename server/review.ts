@@ -38,7 +38,7 @@ export function manualQA(
 
 function instruction(fabric: boolean, identity: boolean): string {
   const images = identity
-    ? "Image 1: original garment. Image 2: identity reference (the model's face from card 1). Image 3: the result to assess."
+    ? "Image 1: original garment. Image 2: identity reference (the face the model in the result must have; it may be a sheet with several views of that one person). Image 3: the result to assess."
     : "Image 1: original garment. Image 2: the result to assess.";
   return (
     `${images} Return JSON: found (boolean, a person is visible in the result), count (people), box [ymin,xmin,ymax,xmax] of the ENTIRE person including clothes normalised 0..1000 (use [0,0,0,0] when none), productConcern (true if colour, pattern, print, seams, length or garment construction differ from image 1), sameFace (${identity ? "true only if the result shows the same person's face as the identity reference" : "always true"}), notes (one short sentence). ` +

@@ -58,6 +58,15 @@ import {
   DIRECTION_RULES_SETTING,
 } from "./engine";
 import { OPENAI_MODELS } from "./openai";
+import {
+  buildSheet,
+  checkBatchModel,
+  createModel,
+  deleteModel,
+  listModels,
+  modelImage,
+  parseCategory,
+} from "./models";
 import { GOOGLE_MODELS } from "./google";
 import { parseServiceAccount, VertexImageClient } from "./vertex";
 import { FAL_MODELS } from "./fal";
@@ -1623,6 +1632,7 @@ studioRoutes.post("/batch", async (c) => {
     throw new StudioError("Invalid model slug.");
   const problem = validateConfig(config);
   if (problem) throw new StudioError(problem);
+  await checkBatchModel(c.env, config);
   if (config.identity) {
     const identity = await first(
       c.env.DB,
@@ -1675,6 +1685,7 @@ studioRoutes.post("/batch/config", async (c) => {
     throw new StudioError("Invalid model slug.");
   const problem = validateConfig(config);
   if (problem) throw new StudioError(problem);
+  await checkBatchModel(c.env, config);
 
   const statements = [
     c.env.DB.prepare("UPDATE batches SET config = ?, name = ?, updated = ? WHERE id = ?").bind(
@@ -1771,6 +1782,46 @@ studioRoutes.post("/identity", async (c) => {
   );
   return c.json({ id });
 });
+
+/* Model library: profiles of real models that a batch can put in its outfits. */
+const MAX_MODEL_PHOTO = 12 * 1024 * 1024;
+
+studioRoutes.get("/models", async (c) => c.json({ models: await listModels(c.env) }));
+
+studioRoutes.post("/models", async (c) => {
+  const form = await c.req.formData();
+  const files = form.getAll("file").filter((f): f is File => f instanceof File);
+  const photos = [];
+  for (const raw of files.slice(0, 8)) {
+    const f = checkImage(raw, MAX_MODEL_PHOTO, "Model photo");
+    photos.push({ bytes: await f.arrayBuffer(), mime: f.type });
+  }
+  const model = await createModel(
+    c.env,
+    c.get("user"),
+    {
+      name: String(form.get("name") ?? ""),
+      category: parseCategory(String(form.get("category") ?? "")),
+      consent: form.get("consent") === "yes",
+    },
+    photos,
+  );
+  return c.json({ model });
+});
+
+studioRoutes.post("/models/:id/sheet", async (c) => {
+  const { kind } = await body(c, z.object({ kind: z.enum(["face", "body"]) }));
+  return c.json({ model: await buildSheet(c.env, c.get("user").id, c.req.param("id"), kind) });
+});
+
+studioRoutes.delete("/models/:id", async (c) => {
+  await deleteModel(c.env, c.get("user").id, c.req.param("id"));
+  return c.json({ ok: true });
+});
+
+studioRoutes.get("/models/:id/file", async (c) =>
+  modelImage(c.env, c.req.param("id"), c.req.query("part") ?? "face", thumbWidth(c.req.query("w"))),
+);
 
 studioRoutes.post("/upload", async (c) => {
   const user = c.get("user");

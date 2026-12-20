@@ -41,6 +41,8 @@ export const configSchema = z.object({
   /** Studio backdrop for mode 1 cards 2-5; identical across the set. */
   backdrop: z.string().max(1000).default("warm beige seamless paper backdrop"),
   identity: z.string().max(160).optional(),
+  twin: z.string().max(60).optional(),
+  twinHair: z.string().max(160).optional(),
   modelDescription: z.string().max(4000),
   center: z.boolean(),
 });

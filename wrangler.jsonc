@@ -32,6 +32,7 @@
     "@shared/pinterest": "./shared/pinterest.ts",
     "@shared/xlsx": "./shared/xlsx.ts",
     "@shared/tracker": "./shared/tracker.ts",
+    "@shared/models": "./shared/models.ts",
   },
   "triggers": { "crons": ["* * * * *"] },
   // Run near the US-hosted engines; Gemini refuses requests from some regions.

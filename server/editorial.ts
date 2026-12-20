@@ -5,6 +5,7 @@
  * used when a Google key exists, otherwise OpenAI. The skill text itself lives in shared/editorial-skill.ts.
  */
 import { isContentPolicyError } from "@shared/safety";
+import { twinBuilderRule } from "@shared/models";
 import { skillById, type SkillDef } from "@shared/skills";
 import { zaidSkill } from "@shared/zaid";
 import { isVertexAuth, vertexText, type GoogleAuth } from "./vertex";
@@ -73,6 +74,8 @@ export interface EditorialRequest {
   zaid?: boolean;
   /** Replace the person entirely with an AI-generated model; keep only what is worn. */
   newModel?: boolean;
+  /** Replace the person with a model-library profile; the engine gets that model's sheets. */
+  twin?: { hair: string };
   /** Crop of the upload, verified by a separate check before the prompt is written. Binding. */
   uploadFraming?: Framing;
   /** What the verified check saw worn in the upload, as a short list. */
@@ -241,9 +244,11 @@ export function builderInstruction(req: EditorialRequest): string {
     scene && !req.reference && !req.set && !req.look
       ? `Scene assigned to this run (use it as the location family; describe it with full density and you may refine details): "${scene}". Do not substitute another family.`
       : "",
-    req.newModel
-      ? `NEW MODEL RULE (overrides the FACE rule and anything else about the person): the person in image 1 is never reproduced. Treat the face as NO_FACE regardless of visibility. Invent an entirely new professional model (face, hair, skin tone, build, age within adult range) following the market preference "${market}", described with the realism block. Never describe or borrow the original person's features, hair, skin or body. Take from image 1 ONLY the garments, footwear, accessories and bags, kept exactly as worn, plus the framing. Write the opening line as: "Use the attached image as the single source of truth for the outfit only; the model is a different, newly generated person. Replace the plain background completely with the new setting described below."`
-      : `Market preference for a generated face (only when the face is not visible): ${market}.`,
+    req.twin
+      ? twinBuilderRule(req.twin.hair)
+      : req.newModel
+        ? `NEW MODEL RULE (overrides the FACE rule and anything else about the person): the person in image 1 is never reproduced. Treat the face as NO_FACE regardless of visibility. Invent an entirely new professional model (face, hair, skin tone, build, age within adult range) following the market preference "${market}", described with the realism block. Never describe or borrow the original person's features, hair, skin or body. Take from image 1 ONLY the garments, footwear, accessories and bags, kept exactly as worn, plus the framing. Write the opening line as: "Use the attached image as the single source of truth for the outfit only; the model is a different, newly generated person. Replace the plain background completely with the new setting described below."`
+        : `Market preference for a generated face (only when the face is not visible): ${market}.`,
     req.preference
       ? `EXTRA REQUESTS FROM THE USER for this batch (apply them to the prompt; they override the skill's direction and library but never the fixed rules): ${req.preference}`
       : "No extra requests from the user.",

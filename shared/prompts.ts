@@ -1,6 +1,7 @@
 import type { Config } from "./config";
 import { DEFAULT_PROMPT, FABRIC_CARD, FIDELITY, SCENES, backdropColors } from "./config";
 import { colourLabel } from "./colours";
+import { TWIN_AVOID, twinRule } from "./models";
 
 export const MODE_PROMPTS: Record<Config["mode"], string> = {
   "1": "Fashion catalogue production from a mannequin or flat-lay reference. Replace the mannequin with a fully clothed photorealistic adult model wearing exactly this garment. Do not invent unseen product construction.",
@@ -66,6 +67,8 @@ export interface PromptImages {
   background?: boolean;
   /** No prompt: a pose photo is attached after the background */
   pose?: boolean;
+  /** Library model: how many model sheets are attached right after the outfit photo */
+  twin?: number;
 }
 
 /** Scene for a given card, cycling through the scene list. */
@@ -399,16 +402,29 @@ export function buildEditorialPrompt(
   relaxed = false,
   backView = false,
   flags: EngineRuleFlags = {},
+  /** Library model: the hair style chosen for the batch ("" keeps the model's own). */
+  twinHair = "",
 ): string {
   // Creative direction: each engine-side rule follows the team's switch for the matching fixed rule.
   const on = (k: keyof EngineRuleFlags) => !relaxed || flags[k] !== false;
   const parts = [briefPrompt.trim()];
-  if (newModel) parts.push(NEW_MODEL_RULE);
+  // A library model replaces the person whatever the approach: the sheets follow image 1.
+  const twin = images.twin ?? 0;
+  if (twin) parts.push(twinRule(twin, twinHair));
+  else if (newModel) parts.push(NEW_MODEL_RULE);
   else if (on("identity")) parts.push(IDENTITY_RULE);
   if (on("tattoos")) parts.push(TATTOO_RULE);
   if (on("framing")) parts.push(framingRule(framing, handsInPockets && on("hands")));
   if (backView && on("framing")) parts.push(BACK_VIEW_RULE);
-  parts.push(POSE_RULE, ANATOMY_RULE);
+  parts.push(
+    twin
+      ? POSE_RULE.replace(
+          "Image 1 gives the person, the hair and the outfit",
+          "Image 1 gives the outfit",
+        )
+      : POSE_RULE,
+    ANATOMY_RULE,
+  );
   // Creative direction: hair follows the direction; the light is bright but balanced.
   if (relaxed) {
     if (on("light")) parts.push(LIGHT_RULE);
@@ -423,11 +439,13 @@ export function buildEditorialPrompt(
       `Revision of the existing result: ${edit}. Change only what is requested; keep all other details.`,
     );
   const roles: string[] = [
-    newModel
-      ? "The attached first image is the reference photo of the outfit only: keep every garment, the footwear and any accessory or bag worn in it identical, nothing added or removed. Do not reproduce the person, face, hair or body from it; the model is newly generated."
-      : "The attached first image is the reference photo of the outfit and model: keep every garment, the footwear and any accessory worn in it identical, nothing added or removed.",
+    twin
+      ? `The attached first image is the reference photo of the outfit only: keep every garment, the footwear and any accessory or bag worn in it identical, nothing added or removed. Do not reproduce the person, face, hair or body from it. ${twin > 1 ? `Images 2 to ${twin + 1} are the model sheets` : "Image 2 is the model sheet"} of the library model who wears the outfit: identity references only.`
+      : newModel
+        ? "The attached first image is the reference photo of the outfit only: keep every garment, the footwear and any accessory or bag worn in it identical, nothing added or removed. Do not reproduce the person, face, hair or body from it; the model is newly generated."
+        : "The attached first image is the reference photo of the outfit and model: keep every garment, the footwear and any accessory worn in it identical, nothing added or removed.",
   ];
-  let idx = 2;
+  let idx = 2 + twin;
   if (images.mood)
     roles.push(
       `Image ${idx++} is a visual reference: use it only for the background/setting, the lighting and the camera angle; its stance was already turned into the written pose above, so the pose comes from the written prompt, not from image 1 and not from a mix of the two. Never copy its clothing, face, hats, bags, accessories or exact spot. Keep the framing of image 1 (full body stays full body, three-quarter stays three-quarter, an upper-body crop stays upper-body, a lower-body crop stays lower-body, a back view stays a back view).${
@@ -446,7 +464,7 @@ export function buildEditorialPrompt(
     );
   if (images.revision) roles.push("The LAST image is the existing result to revise.");
   // The image-1 rule stands alone when the person is being replaced; otherwise only with extra images.
-  if (roles.length > 1 || newModel) parts.push(roles.join(" "));
+  if (roles.length > 1 || newModel || twin) parts.push(roles.join(" "));
   const avoid = [
     negative,
     relaxed
@@ -471,9 +489,11 @@ export function buildEditorialPrompt(
     "extra limb, third arm, third leg, extra hand, duplicated hand, extra foot, extra shoe, merged poses, the pose of the outfit photo kept",
     "white bars, white border, side borders, letterboxing, pillarboxing, frame, margin, matte, picture-in-picture",
     on("tattoos") ? "tattoos, tattoo, body ink" : "",
-    newModel || !on("identity")
-      ? ""
-      : "different face, altered facial features, changed hairstyle, different hair length or colour",
+    twin
+      ? TWIN_AVOID
+      : newModel || !on("identity")
+        ? ""
+        : "different face, altered facial features, changed hairstyle, different hair length or colour",
   ]
     .filter(Boolean)
     .join(", ");
@@ -494,10 +514,13 @@ export function buildCompactPrompt(
   center: boolean,
   framing?: string,
   handsInPockets = false,
+  /** Library model: number of model sheets attached after the outfit photo, and the hair chosen. */
+  twin = 0,
+  twinHair = "",
 ): string {
   const parts = [
-    `Catalogue lifestyle photograph of the model from the reference photo wearing exactly the supplied outfit (${brief.garments}). Setting: ${brief.scene}. Pose: ${brief.pose}. Light: ${brief.light}. Photorealistic, natural colour, clean editorial look.`,
-    newModel ? NEW_MODEL_RULE : IDENTITY_RULE,
+    `Catalogue lifestyle photograph of ${twin ? "the library model from the model sheets" : "the model from the reference photo"} wearing exactly the supplied outfit (${brief.garments}). Setting: ${brief.scene}. Pose: ${brief.pose}. Light: ${brief.light}. Photorealistic, natural colour, clean editorial look.`,
+    twin ? twinRule(twin, twinHair) : newModel ? NEW_MODEL_RULE : IDENTITY_RULE,
     framingRule(framing, handsInPockets),
     "POSE: only the pose written above; not the stance of image 1. One person, two arms, two hands, two legs, two feet, no extra limb.",
   ];

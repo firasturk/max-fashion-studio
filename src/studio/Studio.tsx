@@ -67,6 +67,7 @@ import type { PickedFile } from "@/lib/files";
 const PipelinePage = lazyScreen(() => import("./PipelinePage"));
 const SkillsPage = lazyScreen(() => import("./SkillsPage"));
 const TrackerPage = lazyScreen(() => import("./TrackerPage"));
+const ModelsPage = lazyScreen(() => import("./ModelsPage"));
 const VideoPage = lazyScreen(() => import("./VideoPage"));
 const AskPalette = lazyScreen(() => import("./AskPalette"));
 const InboxPage = lazyScreen(() => import("./InboxPage"));
@@ -127,6 +128,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
     | "running"
     | "delivered"
     | "skills"
+    | "models"
     | "tracker"
     | "video"
     | "admin"
@@ -841,6 +843,9 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
           <button className={page === "skills" ? "active" : ""} onClick={() => setPage("skills")}>
             <i>S</i>Skills<em>{skills.length}</em>
           </button>
+          <button className={page === "models" ? "active" : ""} onClick={() => setPage("models")}>
+            <i>M</i>Models
+          </button>
           <button className={page === "tracker" ? "active" : ""} onClick={() => setPage("tracker")}>
             <i>T</i>Tracker
           </button>
@@ -1015,6 +1020,10 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
         ) : page === "tracker" ? (
           <Suspense fallback={null}>
             <TrackerPage />
+          </Suspense>
+        ) : page === "models" ? (
+          <Suspense fallback={null}>
+            <ModelsPage />
           </Suspense>
         ) : page === "skills" ? (
           <Suspense fallback={null}>
