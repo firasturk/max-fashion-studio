@@ -7063,29 +7063,6 @@ body {
   border-color: var(--ink-400);
   color: var(--ink-900);
 }
-.mdl-consent {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  cursor: pointer;
-}
-.mdl-consent input {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  min-height: 0;
-  margin: 3px 0 0;
-  padding: 0;
-  accent-color: var(--blue);
-}
-.mdl-form .mdl-consent span {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--ink-900);
-}
 .mdl-actions {
   display: flex;
   flex-wrap: wrap;

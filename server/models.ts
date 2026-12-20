@@ -1,7 +1,7 @@
 /**
- * The model library: a profile per real model. The team adds a few photos of one adult model and
- * confirms the model's written consent; the studio builds a face sheet and a body sheet from
- * them, and a batch can then have its outfits worn by that model.
+ * The model library: a profile per real model. The team adds a few photos of one adult model the
+ * client has under contract; the studio builds a face sheet and a body sheet from them, and a
+ * batch can then have its outfits worn by that model.
  */
 import {
   MODEL_CATEGORIES,
@@ -55,15 +55,11 @@ export function parseCategory(raw: string): ModelCategory {
 export async function createModel(
   env: Env,
   user: { id: string; email: string },
-  input: { name: string; category: ModelCategory; consent: boolean },
+  input: { name: string; category: ModelCategory },
   photos: ImageBytes[],
 ): Promise<ModelInfo> {
   const name = input.name.trim().slice(0, 60);
   if (!name) throw new StudioError("Give the model a name.");
-  if (!input.consent)
-    throw new StudioError(
-      "Confirm that this model agreed in writing to AI images of them before adding the profile.",
-    );
   if (photos.length < MODEL_MIN_PHOTOS)
     throw new StudioError("Add at least one clear photo of the model.");
   if (photos.length > MODEL_MAX_PHOTOS)

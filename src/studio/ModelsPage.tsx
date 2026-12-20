@@ -30,7 +30,6 @@ export default function ModelsPage() {
   const [name, setName] = useState("");
   const [category, setCategory] = useState<ModelCategory>("women");
   const [files, setFiles] = useState<File[]>([]);
-  const [consent, setConsent] = useState(false);
   /** What the page is doing right now, in words; empty when idle. */
   const [step, setStep] = useState("");
   /** The profile a sheet is being built for, so only that card is busy. */
@@ -78,13 +77,12 @@ export default function ModelsPage() {
   }
 
   async function add() {
-    if (!name.trim() || !files.length || !consent) return;
+    if (!name.trim() || !files.length) return;
     setStep("Checking the photos…");
     try {
       const form = new FormData();
       form.append("name", name.trim());
       form.append("category", category);
-      form.append("consent", "yes");
       for (const f of files) {
         const small = await makeReference(f, 1600, 0.94, true).catch(() => f);
         form.append("file", small, f.name.replace(/\.[^.]+$/, "") + ".jpg");
@@ -97,7 +95,6 @@ export default function ModelsPage() {
       setAdding(false);
       setName("");
       setFiles([]);
-      setConsent(false);
       await build(d.model);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "The profile could not be added.");
@@ -217,21 +214,10 @@ export default function ModelsPage() {
               background, the same model in all of them. Adult models only.
             </p>
           </div>
-          <label className="mdl-consent">
-            <input
-              type="checkbox"
-              checked={consent}
-              onChange={(e) => setConsent(e.target.checked)}
-            />
-            <span>
-              This model agreed in writing to AI-generated images of them. My name is recorded with
-              this confirmation.
-            </span>
-          </label>
           <div className="mdl-actions">
             <button
               className="nx-btn nx-primary"
-              disabled={busy || !name.trim() || !files.length || !consent}
+              disabled={busy || !name.trim() || !files.length}
               onClick={() => void add()}
             >
               Build the profile
@@ -279,7 +265,7 @@ export default function ModelsPage() {
                 </div>
                 {m.hair && <p>Hair: {m.hair}</p>}
                 <p className="nx-muted">
-                  Consent confirmed by {m.consentBy} on {day(m.consentAt)} · {m.photos} photo
+                  Added by {m.consentBy} on {day(m.consentAt)} · {m.photos} photo
                   {m.photos === 1 ? "" : "s"}
                 </p>
                 {m.error && !m.ready && <p className="mdl-error">{m.error}</p>}

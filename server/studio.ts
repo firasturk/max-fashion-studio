@@ -1802,7 +1802,6 @@ studioRoutes.post("/models", async (c) => {
     {
       name: String(form.get("name") ?? ""),
       category: parseCategory(String(form.get("category") ?? "")),
-      consent: form.get("consent") === "yes",
     },
     photos,
   );
