@@ -1009,7 +1009,14 @@ async function configFor(env: Env, userId: string, skill: string): Promise<Confi
     (same ?? mine)
       ? (JSON.parse((same ?? mine)!.config) as Config)
       : ({ ...DEFAULT_CONFIG, mode: "7" } as Config);
-  const config: Config = { ...base, skill, identity: undefined };
+  // A library model is a choice made per batch: a new folder never inherits the last batch's model.
+  const config: Config = {
+    ...base,
+    skill,
+    identity: undefined,
+    twin: undefined,
+    twinHair: undefined,
+  };
   if (!config.model) config.model = await resolveEngineModel(env);
   const problem = validateConfig(config);
   if (problem) throw new StudioError(problem);
