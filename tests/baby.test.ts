@@ -257,11 +257,14 @@ describe("AI Baby prompt", () => {
     const notes =
       "Pose: arms up. Place: a park. Light: hard sun. Camera: low. Hair: curls. Expression: calm.";
     const text = build({ covers: "top" }, { photos: 1, room: "series", notes });
-    expect(text).toContain("image 3 is a finished photograph");
-    expect(text).toContain("same basic piece as in image 3");
+    // The finished image is image 2, the pose photo is attached last.
+    expect(text).toContain("Image 2 is the photograph taken before");
+    expect(text).toContain("the very same basic bottom the baby wears in image 2");
+    expect(text).not.toContain("suits the outfit");
     // Another pose: the reference gives that and nothing else.
-    expect(text).toContain("image 2 sets only the POSE");
-    expect(text).toContain("the pose comes from image 2, not from image 3");
+    expect(text).toContain("image 3 sets only the POSE");
+    expect(text).toContain("The new pose: arms up.");
+    expect(text).toContain("repeating the pose of image 2");
     expect(text).toContain("Pose: arms up. Expression: calm.");
     expect(text).not.toContain("park");
     expect(text).not.toContain("sets the photograph");

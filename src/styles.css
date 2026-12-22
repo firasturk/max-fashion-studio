@@ -7241,3 +7241,10 @@ body {
     flex-wrap: wrap;
   }
 }
+.brief-box .baby-ref {
+  width: 96px;
+  height: 96px;
+  margin-top: 6px;
+  border-radius: 8px;
+  object-fit: cover;
+}

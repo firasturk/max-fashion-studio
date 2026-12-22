@@ -440,7 +440,7 @@ export interface BabyPromptInput {
   edit?: string;
   /**
    * Pack or set, for every baby after the first: the reference photo gives only the pose. The
-   * baby and the room come from another baby's result, attached after the reference photo
+   * baby and the room come from another baby's result, attached before the reference photo
    * (series), or from the existing result that is being revised (result).
    */
   room?: "series" | "result";
@@ -455,7 +455,10 @@ export interface BabyPromptInput {
 export function buildBabyPrompt(p: BabyPromptInput): string {
   const flat = p.photos > 1 ? `Images 1 to ${p.photos}` : "Image 1";
   const inFlat = flat.replace("Image", "image");
-  const ref = p.photos + 1;
+  const series = p.room === "series";
+  /** The finished image of the pack, when one is attached; the reference photo follows it. */
+  const done = p.photos + 1;
+  const ref = series ? done + 1 : done;
   const read = p.outfit && p.outfit.baby !== "either" ? p.outfit.baby : null;
   const gender = p.gender ?? read;
   const baby = gender ? `baby ${gender}` : "baby";
@@ -471,14 +474,19 @@ export function buildBabyPrompt(p: BabyPromptInput): string {
   const garments = sanitizeChildPrompt(
     (p.outfit?.garments ?? []).map((g) => `${garmentText(g)}.`).join("\n"),
   );
+  const poseRead = /\bPose: ([^.]+\.)/.exec(notes)?.[1];
   const parts = [
     `Photorealistic catalogue photograph for a children's clothing retailer: one ${baby}, 12 to 18 months old, fully dressed in the exact outfit from ${inFlat}.`,
+    series &&
+      `NEW POSE: this is the next photograph of a series, and the baby has moved. Image ${ref} is the pose photo: build the new photograph on it, with the baby in exactly the position shown there. Image ${done} is the photograph taken before: it shows who the baby is and which room it is, and its pose is over.${poseRead ? ` The new pose: ${poseRead}` : ""}`,
     p.gender &&
       `BOY OR GIRL: the baby is clearly a baby ${p.gender.toUpperCase()}, with ${p.gender === "boy" ? "a simple, short baby boy's haircut" : "soft, natural baby girl's hair"}. This is decided: it wins over the reference photo and over any guess from the clothes.`,
     `PRODUCT: ${flat} ${p.photos > 1 ? "are flat lay photos of one outfit. Some of them may show the same garment from the back or close up; the baby wears each garment once, and all of them together" : "is a flat lay photo of the outfit"}. Reproduce every garment exactly: the same design, colours, print, pattern scale and position, neckline, sleeves, length, fit, hems, seams, buttons, pockets, stitching, labels, garment text and fabric texture. Never redesign, restyle, recolour, simplify, add or remove a detail. The fabric falls in natural folds as worn clothing, not flat like the product photo. Hangers, tags, pins and the background of the flat lay are not part of the product.`,
     garments && `GARMENTS IN THE PHOTOS: ${garments}`,
     p.outfit
-      ? COMPLETE_RULE[p.outfit.covers]
+      ? series && p.outfit.covers !== "complete"
+        ? `MISSING ${p.outfit.covers === "top" ? "BOTTOM" : "TOP"}: the photos show only the ${p.outfit.covers}. Complete the outfit with the very same basic ${p.outfit.covers === "top" ? "bottom" : "top"} the baby wears in image ${done}: the same garment in exactly the same colour, never another one. Add nothing else.`
+        : COMPLETE_RULE[p.outfit.covers]
       : `COMPLETING THE OUTFIT: when the photos show only a top, add a very basic matching bottom; when they show only a bottom, add a very basic matching top. ${BASIC} A bodysuit, romper, sleepsuit or dress is complete on its own. When the outfit is already complete, add nothing.`,
     p.outfit?.footwear
       ? "FEET: the baby wears the shoes or socks from the product photos, unchanged."
@@ -489,17 +497,17 @@ export function buildBabyPrompt(p: BabyPromptInput): string {
       ? `REFERENCE: image ${ref} sets only the POSE. Follow it closely for how the baby stands, sits or lies, the arms and legs, the way the baby is turned and looks, and the expression. Take nothing else from image ${ref}: not its place, background, props, light or colours, not the hair or the look of its baby, and no clothing, footwear, headwear, jewellery or accessory.${p.gender ? ` Image ${ref} never decides whether the baby is a boy or a girl.` : ""}`
       : `REFERENCE: image ${ref} sets the photograph. Follow it closely for the pose, the place and background, the props, the light, the colour mood, the camera height and distance, and the ${p.gender ? "expression" : "general look, hair and expression"} of the baby. The baby is a new, AI-generated baby and never the same person as in image ${ref}. Take no clothing, footwear, headwear, jewellery or accessory from image ${ref}.${p.gender ? ` Image ${ref} never decides whether the baby is a boy or a girl.` : ""}`,
     notes && `REFERENCE READ (facts taken from image ${ref}): ${notes}`,
-    p.room === "series" &&
-      `SAME SERIES: image ${ref + 1} is a finished photograph from this shoot, with the baby wearing another item of the same pack. This is the next photograph of the same shoot, taken in the same spot: the same baby with the same face and hair, the same place, background, props, light, colour mood and camera distance. Only the clothes and the pose are different. Here image ${ref + 1} decides who the baby is and where the photograph is taken; the pose comes from image ${ref}, not from image ${ref + 1}. ${p.outfit?.covers === "complete" ? "" : `When a basic top or bottom completes the outfit, it is exactly the same basic piece as in image ${ref + 1}. `}Take no product from image ${ref + 1}: the product comes from ${inFlat} only.`,
+    series &&
+      `SAME SERIES: from image ${done} take the baby (the same face, hair and age) and the room (the same place, background, furniture, light and colour mood). Take the pose, the position of the arms and legs, and the direction of the head from image ${ref}, never from image ${done}. Toys and small props may move or be left out so that they fit the new pose. ${p.outfit ? "" : `When a basic top or bottom completes the outfit, it is exactly the same basic piece as in image ${done}. `}Take no product from image ${done}: the product comes from ${inFlat} only.`,
     p.room === "result" &&
       "SAME SERIES: the baby, the place, the background, the props and the light stay exactly as in the existing result.",
-    `POSE: ${POSE_RULE[p.pose]}, in the same pose as in image ${ref}, natural, comfortable and safe for this age. The outfit stays clearly visible and nothing hides it.`,
+    `POSE: ${POSE_RULE[p.pose]}, in the same pose as in image ${ref}, natural, comfortable and safe for this age. The outfit stays clearly visible and nothing hides it.${series ? ` Next to image ${done}, the difference in pose is obvious at first sight.` : ""}`,
     "COMPOSITION: exactly one baby, centred in the frame with equal space left and right, completely inside the frame. The setting fills the whole frame to every edge, with no borders.",
     extra && `EXTRA REQUEST: ${extra}`,
     edit &&
       `REVISION of the existing result: ${edit} Change only what is requested; keep all other details.`,
     p.revision && "The LAST image is the existing result to revise.",
-    `AVOID: a changed product, wrong colours, wrong print scale, missing or invented garment details, clothing from image ${ref}, a second baby, an adult, ${p.gender ? `a baby ${p.gender === "boy" ? "girl" : "boy"}, ` : ""}earrings, jewellery, hair clips or bows that are not in the product photos, extra fingers, arms or legs, a doll-like or artificial look, a pasted-on look, added text, watermark, white border.`,
+    `AVOID: ${series ? `repeating the pose of image ${done}, ` : ""}a changed product, wrong colours, wrong print scale, missing or invented garment details, clothing from image ${ref}, a second baby, an adult, ${p.gender ? `a baby ${p.gender === "boy" ? "girl" : "boy"}, ` : ""}earrings, jewellery, hair clips or bows that are not in the product photos, extra fingers, arms or legs, a doll-like or artificial look, a pasted-on look, added text, watermark, white border.`,
   ];
   return parts.filter(Boolean).join("\n\n");
 }

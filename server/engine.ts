@@ -2157,11 +2157,12 @@ async function submitTask(
     const plan = await babyPlan(env, batch, config, task, source, parts, sibling);
     for (const s of parts) imageUrls.push(await sourceEngineUrl(env, client, s));
     roles.outfit = imageUrls.length;
-    imageUrls.push(await referenceEngineUrl(env, client, plan.ref));
+    // The pose photo goes last: attached last, the finished image was copied with its pose.
     if (sibling) {
       imageUrls.push(await outputEngineUrl(env, client, sibling));
       roles.set = true;
     }
+    imageUrls.push(await referenceEngineUrl(env, client, plan.ref));
   }
   if (isNoPrompt(config.mode)) {
     const plan = await noPromptPlan(env, batch, task, source);
@@ -2364,11 +2365,12 @@ async function submitOpenAITask(
     const plan = await babyPlan(env, batch, config, task, source, parts, sibling);
     for (const s of parts) images.push(await sourceBytes(env, s));
     roles.outfit = images.length;
-    images.push(await referenceBytes(env, plan.ref));
+    // The pose photo goes last (see submitTask).
     if (sibling) {
       images.push(await outputBytes(env, sibling));
       roles.set = true;
     }
+    images.push(await referenceBytes(env, plan.ref));
   }
   if (isNoPrompt(config.mode)) {
     const plan = await noPromptPlan(env, batch, task, source);
@@ -2803,11 +2805,12 @@ async function collectReferenceKeys(
     roles.outfit = keys.length;
     const ref = await first<{ key: string }>(env.DB, "SELECT key FROM refs WHERE id = ?", plan.ref);
     if (!ref) throw new StudioError("Reference photo is missing from the library.", 500);
-    keys.push(ref.key);
+    // The pose photo goes last (see submitTask).
     if (sibling?.output) {
       keys.push(sibling.output);
       roles.set = true;
     }
+    keys.push(ref.key);
   }
   if (isNoPrompt(config.mode)) {
     const plan = await noPromptPlan(env, batch, task, source);

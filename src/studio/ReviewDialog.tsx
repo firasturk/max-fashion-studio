@@ -84,6 +84,8 @@ interface StoredPlan {
 interface StoredBabyPlan {
   baby: true;
   pose: BabyPose;
+  /** Library photo the image follows. */
+  ref?: string;
   outfit?: OutfitRead | null;
   notes?: string;
 }
@@ -301,6 +303,17 @@ export default function ReviewDialog({
                   <span>Garments: {babyPlan.outfit.garments.join("; ")}</span>
                 )}
                 {babyPlan.notes && <span>Reference: {babyPlan.notes}</span>}
+                {babyPlan.ref && (
+                  <img
+                    className="baby-ref"
+                    src={`/api/studio/references/${babyPlan.ref}/file`}
+                    alt="Reference photo this image follows"
+                    title="Reference photo this image follows"
+                    onError={(e) => {
+                      e.currentTarget.style.display = "none";
+                    }}
+                  />
+                )}
               </div>
             )}
             {brief && (
