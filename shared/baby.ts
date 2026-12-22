@@ -83,48 +83,137 @@ export function outfitKey(name: string, by: BabyGrouping | undefined): string {
 
 export type SourceRole = "lead" | "part" | "supporting";
 
+/** Where one photo goes: its role, and its baby when the product has more than one. */
+export interface OutfitPlace {
+  role: SourceRole;
+  baby: number | null;
+}
+
 /**
- * Upload roles of an AI Baby batch. The first selected photo of each outfit leads it (it carries
- * the results and their name), the other selected ones are parts of the same outfit, the rest are
- * not used. `led` holds the outfits that already have a leading photo in the batch.
+ * Sorts the photos of an AI Baby batch. Photos of one product with the same baby number are worn
+ * together: the first one leads (it carries the result), the others are its parts, unselected
+ * photos are not used. A product with two or more babies is a pack or a set; its babies are
+ * numbered 1, 2, 3... without gaps. A product with one baby has no number.
  */
-export function outfitRoles(
-  photos: { name: string; selected: boolean }[],
+export function placeOutfits(
+  photos: { name: string; selected: boolean; baby?: number }[],
   by: BabyGrouping | undefined,
-  led: Iterable<string> = [],
-): SourceRole[] {
-  const seen = new Set(led);
-  const roles: SourceRole[] = photos.map(() => "supporting");
+): OutfitPlace[] {
+  const out: OutfitPlace[] = photos.map(() => ({ role: "supporting", baby: null }));
   const compare = new Intl.Collator("en", { numeric: true }).compare;
+  const products = new Map<string, Map<number, number[]>>();
   photos
     .map((p, i) => ({ ...p, i }))
     .filter((p) => p.selected)
     .sort((a, b) => compare(a.name, b.name))
     .forEach((p) => {
       const key = outfitKey(p.name, by);
-      roles[p.i] = seen.has(key) ? "part" : "lead";
-      seen.add(key);
+      const babies = products.get(key) ?? new Map<number, number[]>();
+      products.set(key, babies);
+      babies.set(p.baby ?? 1, [...(babies.get(p.baby ?? 1) ?? []), p.i]);
     });
-  return roles;
+  for (const babies of products.values())
+    [...babies.keys()]
+      .sort((a, b) => a - b)
+      .forEach((n, rank) =>
+        babies.get(n)!.forEach((i, at) => {
+          out[i] = { role: at ? "part" : "lead", baby: babies.size > 1 ? rank + 1 : null };
+        }),
+      );
+  return out;
+}
+
+/** AI images one leading photo gives: always one per baby in a pack or set. */
+export function cardsForSource(c: Config, baby: number | null | undefined): number {
+  return isBaby(c.mode) && baby ? 1 : cardsPerSource(c);
+}
+
+type Picked = { name: string; role: "lead" | "supporting"; baby?: number };
+
+export function placePicked(photos: Picked[], by: BabyGrouping | undefined): OutfitPlace[] {
+  return placeOutfits(
+    photos.map((p) => ({ name: p.name, selected: p.role === "lead", baby: p.baby })),
+    by,
+  );
 }
 
 /** How many AI images the selected photos will give. */
-export function expectedImages(
-  c: Config,
-  photos: { name: string; role: "lead" | "supporting" }[],
-): number {
-  const leads = isBaby(c.mode)
-    ? outfitRoles(
-        photos.map((p) => ({ name: p.name, selected: p.role === "lead" })),
-        c.babyOutfit,
-      )
-    : photos.map((p) => p.role);
-  return leads.filter((r) => r === "lead").length * cardsPerSource(c);
+export function expectedImages(c: Config, photos: Picked[]): number {
+  if (!isBaby(c.mode)) return photos.filter((p) => p.role === "lead").length * cardsPerSource(c);
+  return placePicked(photos, c.babyOutfit)
+    .filter((p) => p.role === "lead")
+    .reduce((n, p) => n + cardsForSource(c, p.baby), 0);
+}
+
+/**
+ * Result name of a baby in a pack or set: `<product number>_1_<baby>`. The website then shows the
+ * babies after the first picture and before the flat lays. `first` is the photo leading baby 1.
+ */
+export function packResultName(first: string, baby: number, ext: string): string {
+  return `${productId(babySourceName(first))}_1_${baby}.${ext}`;
+}
+
+/** Swing tags and earlier AI results (`170507157_08_tag`, `170507157_1_2`), known by their name. */
+export function isNotFlatLay(name: string): boolean {
+  const stem = split(name)[1].replace(/\.[^.]+$/, "");
+  return /[\s_-]tag\b/i.test(stem) || /^\d{6,}_[01]_\d{1,3}$/.test(stem);
 }
 
 /** Product number shown next to a photo. */
 export function outfitLabel(name: string): string {
   return productId(babySourceName(name)).split("/").pop() ?? name;
+}
+
+/* ───────────── Sorting a product's photos into babies ───────────── */
+
+export const MAX_SORT_PHOTOS = 30;
+
+export interface PhotoSort {
+  use: boolean;
+  baby: number;
+}
+
+const PHOTO_KINDS = ["front", "back", "closeup", "group", "packaging", "tag", "worn"] as const;
+
+export const SORT_SCHEMA = {
+  type: "object",
+  properties: {
+    photos: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          photo: { type: "integer" },
+          kind: { type: "string", enum: [...PHOTO_KINDS] },
+          shows: { type: "string" },
+          baby: { type: "integer" },
+        },
+        required: ["photo", "kind", "shows", "baby"],
+      },
+    },
+  },
+  required: ["photos"],
+};
+
+export const SORT_INSTRUCTION =
+  "The attached images, numbered from 1 in order, are all the photos of ONE baby clothing product of a retailer. The product is a single garment, one outfit, or a pack or set with several garments. Decide which garments are worn together by one baby, so that every different garment is worn once. Answer with JSON only: photos, one entry per image. photo: its number. kind: front (one garment, or one outfit laid out together, seen whole from the front), back (seen from behind), closeup (a detail of one garment), group (parts of several garments of a pack overlapping or side by side), packaging (in a bag, box or on a hanger as sold), tag (a price tag or label), worn (on a person). shows: the garment type and colour in a few words. baby: for front and closeup photos, the number of the baby that wears this garment, starting at 1; 0 for every other kind. Rules for baby. A single garment or one outfit: everything is baby 1. A pack of garments of the same type (several tops, several bottoms, several bodysuits or rompers): each different garment gets its own baby. A set with several tops and the same number of bottoms: each baby gets one top and one bottom; pair them the way the packaging photo folds or stacks them together, and when that is not clear pair the first top with the first bottom, the second top with the second bottom, in photo order. Two photos of the same garment always have the same baby. Two garments that are worn over each other, such as a jacket and a T-shirt, belong to the same baby. Number the babies in photo order.";
+
+/** Null when the answer cannot be used: the photos then stay as the person selected them. */
+export function parsePhotoSort(text: string, count: number): PhotoSort[] | null {
+  const d = parseJson(text);
+  if (!d || !Array.isArray(d.photos)) return null;
+  const read = new Map<number, { kind: string; baby: number }>();
+  for (const p of d.photos as { photo?: unknown; kind?: unknown; baby?: unknown }[])
+    read.set(Number(p?.photo), { kind: String(p?.kind), baby: Math.max(1, Number(p?.baby) || 1) });
+  const photos = Array.from({ length: count }, (_, i) => read.get(i + 1) ?? { kind: "", baby: 1 });
+  const fronts = photos.filter((p) => p.kind === "front");
+  if (!fronts.length) return null;
+  const babies = [...new Set(fronts.map((p) => p.baby))];
+  return photos.map((p) => ({
+    // A close-up helps when there is one baby; in a pack only the fronts are used.
+    use: p.kind === "front" || (p.kind === "closeup" && babies.length === 1),
+    baby: Math.max(1, babies.indexOf(p.baby) + 1),
+  }));
 }
 
 /* ───────────── Reading the photos ───────────── */
@@ -150,7 +239,7 @@ export const OUTFIT_SCHEMA = {
 };
 
 export const OUTFIT_READ_INSTRUCTION =
-  "The attached images are flat lay product photos of ONE baby outfit from a clothing retailer. Several photos may show the same garment (front, back, a close-up): count it once. Answer with JSON only. garments: one short phrase per garment with its type, colours, print or pattern, neckline, sleeve or leg length, closures and trims, only what is visible. covers: complete when the garments dress a baby from top to bottom (a top with a bottom, or a romper, sleepsuit or dress); top when only an upper garment is shown (a T-shirt, shirt, sweater, jacket or a short bodysuit without legs); bottom when only a lower garment is shown (trousers, leggings, shorts, a skirt, or dungarees with nothing under them). baby: boy, girl or either, judged only from the design of the outfit. footwear: true only when shoes or socks are in the photos. Keys: garments, covers, baby, footwear.";
+  "The attached images are flat lay product photos of ONE baby outfit from a clothing retailer. Several photos may show the same garment (front, back, a close-up): count it once. Answer with JSON only. garments: one short phrase per garment with its type, colours, print or pattern, neckline, sleeve or leg length, closures and trims, only what is visible. covers: complete when the garments dress a baby from top to bottom (a top with a bottom, or a bodysuit, romper, sleepsuit or dress, which are worn on their own); top when only an upper garment is shown (a T-shirt, shirt, sweater or jacket, never a bodysuit); bottom when only a lower garment is shown (trousers, leggings, shorts, a skirt, or dungarees with nothing under them). baby: boy, girl or either, judged only from the design of the outfit. footwear: true only when shoes or socks are in the photos. Keys: garments, covers, baby, footwear.";
 
 function parseJson(text: string): Record<string, unknown> | null {
   try {
@@ -243,6 +332,8 @@ export interface BabyPromptInput {
   notes?: string;
   extra?: string;
   edit?: string;
+  /** Pack or set: the result of another baby of the same product follows the reference photo. */
+  sibling?: boolean;
   /** The latest result is attached last. */
   revision?: boolean;
 }
@@ -268,7 +359,7 @@ export function buildBabyPrompt(p: BabyPromptInput): string {
     garments && `GARMENTS IN THE PHOTOS: ${garments}`,
     p.outfit
       ? COMPLETE_RULE[p.outfit.covers]
-      : `COMPLETING THE OUTFIT: when the photos show only a top, add a very basic matching bottom; when they show only a bottom, add a very basic matching top. ${BASIC} When the outfit is already complete, add nothing.`,
+      : `COMPLETING THE OUTFIT: when the photos show only a top, add a very basic matching bottom; when they show only a bottom, add a very basic matching top. ${BASIC} A bodysuit, romper, sleepsuit or dress is complete on its own. When the outfit is already complete, add nothing.`,
     p.outfit?.footwear
       ? "FEET: the baby wears the shoes or socks from the product photos, unchanged."
       : p.outfit
@@ -276,6 +367,8 @@ export function buildBabyPrompt(p: BabyPromptInput): string {
         : "FEET: the baby is barefoot, unless shoes or socks are in the product photos or the garment itself covers the feet.",
     `REFERENCE: image ${ref} sets the photograph. Follow it closely for the pose, the place and background, the props, the light, the colour mood, the camera height and distance, and the general look, hair and expression of the baby. The baby is a new, AI-generated baby and never the same person as in image ${ref}. Take no clothing, footwear, headwear or accessory from image ${ref}.`,
     notes && `REFERENCE READ (facts taken from image ${ref}): ${notes}`,
+    p.sibling &&
+      `SAME SERIES: image ${ref + 1} is a finished photograph from this shoot, with the baby wearing another item of the same pack. Take the same photograph again with the clothes changed: the same baby with the same face and hair, the same place, props, light, camera and pose. Here image ${ref + 1} decides who the baby is. ${p.outfit?.covers === "complete" ? "" : `When a basic top or bottom completes the outfit, it is exactly the same basic piece as in image ${ref + 1}. `}Take no product from image ${ref + 1}: the product comes from ${inFlat} only.`,
     `POSE: ${POSE_RULE[p.pose]}, in the same pose as in image ${ref}, natural, comfortable and safe for this age. The outfit stays clearly visible and nothing hides it.`,
     "COMPOSITION: exactly one baby, centred in the frame with equal space left and right, completely inside the frame. The setting fills the whole frame to every edge, with no borders.",
     extra && `EXTRA REQUEST: ${extra}`,

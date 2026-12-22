@@ -7194,3 +7194,32 @@ body {
   cursor: default;
   opacity: 0.75;
 }
+
+/* AI Baby: normal product or pack, and which baby wears a photo */
+.folder-head .baby-note {
+  padding: 3px 9px;
+  border: 1px solid var(--accent-border-hover);
+  border-radius: 999px;
+}
+.baby-pick {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 9px;
+  font-size: 11px;
+}
+.baby-pick select {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface, transparent);
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+}
+.baby-pick option {
+  color: #111;
+}

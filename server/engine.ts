@@ -161,6 +161,8 @@ interface SourceRow {
   framing: string | null;
   /** Per-photo skill inside a Zaid creative direction batch; null = the batch's skill. */
   skill: string | null;
+  /** AI Baby pack or set: the baby this photo belongs to. */
+  baby: number | null;
 }
 
 const SUBMIT_TIMEOUT_MS = 3 * 60 * 1000; // processing without a request id for this long = lost (page reload, dropped tick)
@@ -696,6 +698,17 @@ async function eligibleQueued(
   );
   // The highest shot (_02 before _01) leads every set; the others follow its scene and light.
   if (SKILL_MODES.has(config.mode)) return setAwareQueue(env, batch, queued, limit, true);
+  if (isBaby(config.mode)) {
+    // Baby 1 of a pack goes first and the others wait to follow it. When it fails, the next one leads.
+    const packs = await packTasks(env, batch, config);
+    const waits = new Set<string>();
+    for (const pack of packs.values()) {
+      if (pack.some((t) => !!t.output)) continue;
+      const lead = pack.findIndex((t) => t.status !== "failed");
+      for (const t of pack.slice(lead + 1)) waits.add(t.id);
+    }
+    return queued.filter((t) => !waits.has(t.id)).slice(0, limit);
+  }
   if (config.mode !== "1") return queued.slice(0, limit);
   const out: TaskRow[] = [];
   for (const t of queued) {
@@ -1507,7 +1520,44 @@ async function outfitParts(env: Env, config: Config, source: SourceRow): Promise
     source.id,
   );
   const key = outfitKey(source.name, config.babyOutfit);
-  return rows.filter((r) => outfitKey(r.name, config.babyOutfit) === key);
+  return rows.filter((r) => outfitKey(r.name, config.babyOutfit) === key && r.baby === source.baby);
+}
+
+type PackTask = TaskRow & { source_name: string; source_baby: number };
+
+/** The images of every pack or set in a batch, by product, baby 1 first. */
+async function packTasks(
+  env: Env,
+  batch: BatchRow,
+  config: Config,
+): Promise<Map<string, PackTask[]>> {
+  const packs = new Map<string, PackTask[]>();
+  for (const t of await all<PackTask>(
+    env.DB,
+    "SELECT t.*, s.name AS source_name, s.baby AS source_baby FROM tasks t JOIN sources s ON s.id = t.source WHERE t.batch = ? AND s.baby IS NOT NULL ORDER BY s.baby",
+    batch.id,
+  )) {
+    const key = outfitKey(t.source_name, config.babyOutfit);
+    packs.set(key, [...(packs.get(key) ?? []), t]);
+  }
+  return packs;
+}
+
+/**
+ * The finished image the other babies of a pack follow, so they show the same baby in the same
+ * room: the first baby that has a result. A revision follows its own result instead.
+ */
+async function packSibling(
+  env: Env,
+  batch: BatchRow,
+  config: Config,
+  task: TaskRow,
+  source: SourceRow,
+): Promise<PackTask | null> {
+  if (!source.baby || task.output) return null;
+  const packs = await packTasks(env, batch, config);
+  const pack = packs.get(outfitKey(source.name, config.babyOutfit)) ?? [];
+  return pack.find((t) => t.id !== task.id && !!t.output) ?? null;
 }
 
 /**
@@ -1522,11 +1572,27 @@ async function babyPlan(
   task: TaskRow,
   source: SourceRow,
   parts: SourceRow[],
+  sibling: PackTask | null,
 ): Promise<BabyPlan> {
   if (task.brief) {
     const stored = JSON.parse(task.brief) as Partial<BabyPlan>;
     if (stored.baby && stored.ref && (await referenceExists(env, stored.ref)))
       return stored as BabyPlan;
+  }
+  // A pack keeps the pose, the reference photo and the baby of its first result.
+  const first = sibling?.brief ? (JSON.parse(sibling.brief) as Partial<BabyPlan>) : null;
+  if (first?.baby && first.pose && first.ref && (await referenceExists(env, first.ref))) {
+    const outfit = await readOutfit(env, source, parts);
+    const plan: BabyPlan = {
+      baby: true,
+      pose: first.pose,
+      ref: first.ref,
+      outfit: outfit && { ...outfit, baby: first.outfit?.baby ?? outfit.baby },
+      notes: first.notes,
+    };
+    task.brief = JSON.stringify(plan);
+    await run(env.DB, "UPDATE tasks SET brief = ? WHERE id = ?", task.brief, task.id);
+    return plan;
   }
   const libraryOf = (p: BabyPose) => babyLibrary(p, config.babyCollection);
   const chosen = babyPoses(config);
@@ -1937,6 +2003,7 @@ async function promptFor(
       notes: compact ? undefined : plan.notes,
       extra: config.prompt,
       edit,
+      sibling: roles.set,
       revision: roles.revision,
     });
   } else if (SKILL_MODES.has(config.mode)) {
@@ -2061,10 +2128,15 @@ async function submitTask(
   }
   if (isBaby(config.mode)) {
     const parts = await outfitParts(env, config, source);
-    const plan = await babyPlan(env, batch, config, task, source, parts);
+    const sibling = await packSibling(env, batch, config, task, source);
+    const plan = await babyPlan(env, batch, config, task, source, parts, sibling);
     for (const s of parts) imageUrls.push(await sourceEngineUrl(env, client, s));
     roles.outfit = imageUrls.length;
     imageUrls.push(await referenceEngineUrl(env, client, plan.ref));
+    if (sibling) {
+      imageUrls.push(await outputEngineUrl(env, client, sibling));
+      roles.set = true;
+    }
   }
   if (isNoPrompt(config.mode)) {
     const plan = await noPromptPlan(env, batch, task, source);
@@ -2263,10 +2335,15 @@ async function submitOpenAITask(
   }
   if (isBaby(config.mode)) {
     const parts = await outfitParts(env, config, source);
-    const plan = await babyPlan(env, batch, config, task, source, parts);
+    const sibling = await packSibling(env, batch, config, task, source);
+    const plan = await babyPlan(env, batch, config, task, source, parts, sibling);
     for (const s of parts) images.push(await sourceBytes(env, s));
     roles.outfit = images.length;
     images.push(await referenceBytes(env, plan.ref));
+    if (sibling) {
+      images.push(await outputBytes(env, sibling));
+      roles.set = true;
+    }
   }
   if (isNoPrompt(config.mode)) {
     const plan = await noPromptPlan(env, batch, task, source);
@@ -2695,12 +2772,17 @@ async function collectReferenceKeys(
   }
   if (isBaby(config.mode)) {
     const parts = await outfitParts(env, config, source);
-    const plan = await babyPlan(env, batch, config, task, source, parts);
+    const sibling = await packSibling(env, batch, config, task, source);
+    const plan = await babyPlan(env, batch, config, task, source, parts, sibling);
     keys.push(...parts.map((s) => s.reference_key || s.key));
     roles.outfit = keys.length;
     const ref = await first<{ key: string }>(env.DB, "SELECT key FROM refs WHERE id = ?", plan.ref);
     if (!ref) throw new StudioError("Reference photo is missing from the library.", 500);
     keys.push(ref.key);
+    if (sibling?.output) {
+      keys.push(sibling.output);
+      roles.set = true;
+    }
   }
   if (isNoPrompt(config.mode)) {
     const plan = await noPromptPlan(env, batch, task, source);

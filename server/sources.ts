@@ -1,7 +1,8 @@
 /** Adds one uploaded photo to a batch: the source row and the tasks its workflow needs. */
 import type { Env } from "./env";
 import { now, uuid } from "./db";
-import { cardsPerSource, createsTasks, type Config } from "@shared/config";
+import { createsTasks, type Config } from "@shared/config";
+import { cardsForSource } from "@shared/baby";
 import { buildPrompt } from "@shared/prompts";
 
 export interface NewSource {
@@ -16,12 +17,14 @@ export interface NewSource {
   role: "lead" | "part" | "supporting";
   /** This photo's own skill; left out, it runs on the batch's skill. */
   skill?: string | null;
+  /** AI Baby pack or set: the baby that wears this photo. */
+  baby?: number | null;
 }
 
 export async function insertSource(env: Env, config: Config, s: NewSource): Promise<void> {
   const statements = [
     env.DB.prepare(
-      "INSERT INTO sources (id, batch, name, stem, key, reference_key, mime, size, role, skill, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO sources (id, batch, name, stem, key, reference_key, mime, size, role, skill, baby, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).bind(
       s.id,
       s.batch,
@@ -33,11 +36,12 @@ export async function insertSource(env: Env, config: Config, s: NewSource): Prom
       s.size,
       s.role,
       s.skill ?? null,
+      s.baby ?? null,
       now(),
     ),
   ];
   if (createsTasks(config, s.role)) {
-    for (let card = 1; card <= cardsPerSource(config); card++) {
+    for (let card = 1; card <= cardsForSource(config, s.baby); card++) {
       statements.push(
         env.DB.prepare(
           "INSERT INTO tasks (id, batch, source, card, status, prompt, updated) VALUES (?, ?, ?, ?, 'queued', ?, ?)",

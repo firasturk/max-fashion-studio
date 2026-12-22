@@ -475,7 +475,11 @@ export default function ResultsTab({
                       : (STATUS_LABEL[t.status] ?? t.status)}
                   </i>
                   {" · "}
-                  {mode === "7" ? skillTitle(s?.skill ?? batchSkill) : cardLabel(mode, t.card)}
+                  {mode === "7"
+                    ? skillTitle(s?.skill ?? batchSkill)
+                    : s?.baby
+                      ? `Baby ${s.baby}`
+                      : cardLabel(mode, t.card)}
                 </span>
                 {t.error && (
                   <span className={/…$/.test(t.error) ? "image-note" : "image-error"}>

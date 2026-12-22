@@ -53,6 +53,7 @@ import {
   makeGoogleClient,
   makeOpenAIClient,
   runFramingCheck,
+  askVision,
   referenceKind,
   runReferenceRead,
   directionRules,
@@ -101,7 +102,6 @@ import {
 } from "./settings";
 import {
   MODES,
-  cardsPerSource,
   createsTasks,
   isBaby,
   type Config,
@@ -114,6 +114,13 @@ import { configSchema } from "@shared/config-schema";
 import { buildPrompt } from "@shared/prompts";
 import { stemOf, stemKey, isValidSourceName, relativeUploadName } from "@shared/naming";
 import { insertSource } from "./sources";
+import {
+  MAX_SORT_PHOTOS,
+  SORT_INSTRUCTION,
+  SORT_SCHEMA,
+  cardsForSource,
+  parsePhotoSort,
+} from "@shared/baby";
 import { createCollection, deleteCollection, listCollections, renameCollection } from "./baby";
 import { syncTracker, trackerView } from "./tracker";
 import {
@@ -172,7 +179,7 @@ async function batchPayload(env: Env, b: BatchRow) {
   const [sources, tasks] = await Promise.all([
     all<Source>(
       env.DB,
-      "SELECT id, name, mime, size, role, created, skill FROM sources WHERE batch = ? ORDER BY name",
+      "SELECT id, name, mime, size, role, created, skill, baby FROM sources WHERE batch = ? ORDER BY name",
       b.id,
     ),
     all<Task>(
@@ -1132,6 +1139,20 @@ studioRoutes.get("/references/:id/file", async (c) => {
   });
 });
 
+/** AI Baby: which photos of one product to use, and which baby wears each of them. */
+studioRoutes.post("/baby-sort", async (c) => {
+  const files = (await c.req.formData()).getAll("file");
+  if (files.length < 2 || files.length > MAX_SORT_PHOTOS)
+    throw new StudioError("Send between 2 and 30 photos of one product.");
+  const photos = [];
+  for (const raw of files) {
+    const f = checkImage(raw, MAX_REFERENCE, "Photo");
+    photos.push({ bytes: await f.arrayBuffer(), mime: f.type });
+  }
+  const answer = await askVision(c.env, SORT_INSTRUCTION, photos, SORT_SCHEMA);
+  return c.json({ photos: parsePhotoSort(answer, photos.length) });
+});
+
 /* AI Baby: special collections of reference photos. */
 const collectionName = z.object({ name: z.string().trim().min(1).max(60) });
 
@@ -1720,14 +1741,14 @@ studioRoutes.post("/batch/config", async (c) => {
       b.id,
     ),
   ];
-  const wanted = cardsPerSource(config);
-  const sources = await all<{ id: string; role: string }>(
+  const sources = await all<{ id: string; role: string; baby: number | null }>(
     c.env.DB,
-    "SELECT id, role FROM sources WHERE batch = ?",
+    "SELECT id, role, baby FROM sources WHERE batch = ?",
     b.id,
   );
   for (const src of sources) {
     if (!createsTasks(config, src.role as "lead" | "part" | "supporting")) continue;
+    const wanted = cardsForSource(config, src.baby);
     const tasks = await all<{ id: string; card: number; status: string; output: string | null }>(
       c.env.DB,
       "SELECT id, card, status, output FROM tasks WHERE batch = ? AND source = ? ORDER BY card",
@@ -1868,6 +1889,7 @@ studioRoutes.post("/upload", async (c) => {
   const sent = form.get("role");
   const role =
     sent === "supporting" ? "supporting" : sent === "part" && isBaby(config.mode) ? "part" : "lead";
+  const baby = isBaby(config.mode) ? Number(form.get("baby")) : 0;
   const id = uuid();
   const key = `${user.id}/${b.id}/source/${id}`;
   await c.env.BUCKET.put(key, f.stream(), { httpMetadata: { contentType: f.type } });
@@ -1894,6 +1916,7 @@ studioRoutes.post("/upload", async (c) => {
       mime: f.type,
       size: f.size,
       role,
+      baby: Number.isInteger(baby) && baby > 0 && baby < 100 ? baby : null,
     });
   } catch (e) {
     await c.env.BUCKET.delete([key, ...(referenceKey ? [referenceKey] : [])]);

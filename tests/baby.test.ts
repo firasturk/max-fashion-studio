@@ -8,8 +8,11 @@ import {
   babySourceName,
   buildBabyPrompt,
   expectedImages,
-  outfitKey,
-  outfitRoles,
+  cardsForSource,
+  isNotFlatLay,
+  packResultName,
+  parsePhotoSort,
+  placeOutfits,
   parseBabyReference,
   parseOutfitRead,
   type BabyPromptInput,
@@ -19,6 +22,8 @@ import { DEFAULT_CONFIG, createsTasks, validateConfig, type Config } from "../sh
 import { outputName } from "../shared/naming";
 import { sanitizeChildPrompt, sanitizePrompt } from "../shared/safety";
 
+const outfitRoles = (...a: Parameters<typeof placeOutfits>) =>
+  placeOutfits(...a).map((p) => p.role);
 const config: Config = { ...DEFAULT_CONFIG, mode: "10", input: "flatlay", count: 3 };
 const on = (...names: string[]) => names.map((name) => ({ name, selected: true }));
 
@@ -44,10 +49,6 @@ describe("AI Baby outfits", () => {
     expect(outfitRoles(set, "folder")).toEqual(["lead", "part", "lead"]);
     expect(outfitRoles(set, "all")).toEqual(["lead", "part", "part"]);
   });
-  it("a retry adds parts to an outfit that already has its leading photo", () => {
-    const led = [outfitKey("170374972_01.jpg", "product")];
-    expect(outfitRoles(on("170374972_02.jpg"), "product", led)).toEqual(["part"]);
-  });
   it("counts images per outfit, not per photo", () => {
     const photos = ["170374972_01.jpg", "170374972_02.jpg", "170374973_01.jpg"].map((name) => ({
       name,
@@ -63,6 +64,94 @@ describe("AI Baby outfits", () => {
     expect(outputName(babySourceName("Set/170374972_back.jpg"), 2, "jpg")).toBe(
       "Set/170374972_0_2.jpg",
     );
+  });
+});
+
+describe("AI Baby packs and sets", () => {
+  const photo = (name: string, baby: number, selected = true) => ({ name, baby, selected });
+  it("scenario 1: a set gives one baby per top and bottom pair", () => {
+    const set = [
+      photo("170507157_01.jpg", 1),
+      photo("170507157_02.jpg", 2),
+      photo("170507157_03.jpg", 1),
+      photo("170507157_04.jpg", 2),
+      photo("170507157_05.jpg", 1, false),
+    ];
+    expect(placeOutfits(set, "product")).toEqual([
+      { role: "lead", baby: 1 },
+      { role: "lead", baby: 2 },
+      { role: "part", baby: 1 },
+      { role: "part", baby: 2 },
+      { role: "supporting", baby: null },
+    ]);
+  });
+  it("numbers babies without gaps, and a product with one baby stays normal", () => {
+    const at = (...n: number[]) =>
+      placeOutfits(
+        n.map((b, i) => photo(`170546829_0${i + 1}.jpg`, b)),
+        "product",
+      ).map((p) => p.baby);
+    expect(at(1, 2, 3, 4, 5)).toEqual([1, 2, 3, 4, 5]);
+    expect(at(1, 3)).toEqual([1, 2]);
+    expect(at(2, 2)).toEqual([null, null]);
+  });
+  it("gives one image per baby in a pack, whatever the batch count is", () => {
+    const pack = [1, 2, 3].map((baby) => ({
+      name: `170592240_0${baby}.jpg`,
+      role: "lead" as const,
+      baby,
+    }));
+    expect(expectedImages(config, pack)).toBe(3);
+    expect(expectedImages(config, [...pack, { name: "170374972_01.jpg", role: "lead" }])).toBe(6);
+    expect(cardsForSource(config, 2)).toBe(1);
+    expect(cardsForSource(config, null)).toBe(3);
+  });
+  it("names them product number_1_baby", () => {
+    expect(packResultName("Sets/170507157/170507157_01.jpg", 2, "jpg")).toBe(
+      "Sets/170507157/170507157_1_2.jpg",
+    );
+  });
+  it("knows tags and earlier results by name", () => {
+    for (const n of ["a/170507157_08_tag.jpg", "170507157_1_2.jpg", "170507157_0_1.jpg"])
+      expect(isNotFlatLay(n)).toBe(true);
+    for (const n of ["170507157_01.jpg", "170507157_02.jpg", "170507157_front.jpg"])
+      expect(isNotFlatLay(n)).toBe(false);
+  });
+  it("uses only the fronts of a pack, renumbered in photo order", () => {
+    const answer = (list: [string, number][]) =>
+      JSON.stringify({
+        photos: list.map(([kind, baby], i) => ({ photo: i + 1, kind, baby, shows: "" })),
+      });
+    expect(
+      parsePhotoSort(
+        answer([
+          ["front", 4],
+          ["front", 2],
+          ["back", 0],
+          ["closeup", 2],
+          ["group", 0],
+        ]),
+        6,
+      ),
+    ).toEqual([
+      { use: true, baby: 1 },
+      { use: true, baby: 2 },
+      { use: false, baby: 1 },
+      { use: false, baby: 2 },
+      { use: false, baby: 1 },
+      { use: false, baby: 1 },
+    ]);
+    expect(
+      parsePhotoSort(
+        answer([
+          ["front", 1],
+          ["closeup", 1],
+        ]),
+        2,
+      )?.map((p) => p.use),
+    ).toEqual([true, true]);
+    expect(parsePhotoSort(answer([["group", 0]]), 1)).toBeNull();
+    expect(parsePhotoSort("sorry", 2)).toBeNull();
   });
 });
 
@@ -125,6 +214,12 @@ describe("AI Baby prompt", () => {
     expect(build({})).toContain("Add no other garment");
     expect(buildBabyPrompt(base)).toContain("COMPLETING THE OUTFIT");
   });
+  it("keeps the baby, the room and the basic piece of the first image of a pack", () => {
+    const text = build({ covers: "top" }, { photos: 1, sibling: true });
+    expect(text).toContain("image 3 is a finished photograph");
+    expect(text).toContain("same basic piece as in image 3");
+    expect(build({})).not.toContain("SAME SERIES");
+  });
   it("lets the outfit decide boy or girl, and barefoot unless footwear is supplied", () => {
     expect(build({ baby: "girl" })).toContain("one baby girl");
     expect(build({})).toContain("one baby, 12 to 18 months");
@@ -140,6 +235,7 @@ describe("AI Baby prompt", () => {
             photos: 2,
             pose,
             outfit: covers && { ...outfit, covers, footwear, garments: [] },
+            sibling: true,
             revision: true,
           });
           expect(flat(sanitizeChildPrompt(text))).toBe(flat(text));
