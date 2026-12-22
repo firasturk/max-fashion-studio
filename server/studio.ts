@@ -101,6 +101,7 @@ import {
   heroStamp,
 } from "./settings";
 import {
+  BABY_GENDERS,
   MODES,
   createsTasks,
   isBaby,
@@ -179,7 +180,7 @@ async function batchPayload(env: Env, b: BatchRow) {
   const [sources, tasks] = await Promise.all([
     all<Source>(
       env.DB,
-      "SELECT id, name, mime, size, role, created, skill, baby FROM sources WHERE batch = ? ORDER BY name",
+      "SELECT id, name, mime, size, role, created, skill, baby, gender FROM sources WHERE batch = ? ORDER BY name",
       b.id,
     ),
     all<Task>(
@@ -1890,6 +1891,7 @@ studioRoutes.post("/upload", async (c) => {
   const role =
     sent === "supporting" ? "supporting" : sent === "part" && isBaby(config.mode) ? "part" : "lead";
   const baby = isBaby(config.mode) ? Number(form.get("baby")) : 0;
+  const gender = isBaby(config.mode) ? BABY_GENDERS.find((g) => g === form.get("gender")) : null;
   const id = uuid();
   const key = `${user.id}/${b.id}/source/${id}`;
   await c.env.BUCKET.put(key, f.stream(), { httpMetadata: { contentType: f.type } });
@@ -1917,6 +1919,7 @@ studioRoutes.post("/upload", async (c) => {
       size: f.size,
       role,
       baby: Number.isInteger(baby) && baby > 0 && baby < 100 ? baby : null,
+      gender: gender ?? null,
     });
   } catch (e) {
     await c.env.BUCKET.delete([key, ...(referenceKey ? [referenceKey] : [])]);

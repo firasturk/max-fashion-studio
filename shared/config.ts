@@ -36,6 +36,9 @@ export type BabyPose = (typeof BABY_POSES)[number];
 /** Which selected photos are worn together: one product number, one folder, or all of them. */
 export const BABY_GROUPINGS = ["product", "folder", "all"] as const;
 export type BabyGrouping = (typeof BABY_GROUPINGS)[number];
+/** auto: judged from the clothes. */
+export const BABY_GENDERS = ["auto", "boy", "girl"] as const;
+export type BabyGender = (typeof BABY_GENDERS)[number];
 /** The person in the upload is replaced by an AI-generated model; only what is worn is kept. */
 export function newModelMode(mode: string): boolean {
   return mode === "8";
@@ -90,6 +93,8 @@ export interface Config {
   babyOutfit?: BabyGrouping;
   /** AI Baby: id of a special collection of reference photos; empty uses the normal libraries. */
   babyCollection?: string;
+  /** AI Baby: boy or girl for the whole batch; a product may have its own choice. */
+  babyGender?: BabyGender;
 }
 
 export const FABRIC_CARD = 6;
@@ -150,6 +155,7 @@ export const DEFAULT_CONFIG: Config = {
   babyPoses: [...BABY_POSES],
   babyOutfit: "product",
   babyCollection: "",
+  babyGender: "auto",
 };
 
 /** Validation that depends on more than one field. Returns an error message or null. */

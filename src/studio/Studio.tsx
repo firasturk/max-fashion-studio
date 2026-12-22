@@ -40,6 +40,7 @@ import {
   usesProductSets,
   usesBuilder,
   isBaby,
+  type BabyGender,
 } from "@shared/config";
 import { estimateCost, formatUsd } from "@shared/pricing";
 import {
@@ -474,8 +475,9 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
     for (const p of pending) URL.revokeObjectURL(p.url);
     setPending([]);
     setBatchName("");
-    // Every new batch starts on the normal AI Baby photos; a special collection is chosen on purpose.
-    setConfig((c) => ({ ...c, babyCollection: "" }));
+    // Every new batch starts on the normal AI Baby photos and on Auto for boy or girl.
+    setConfig((c) => ({ ...c, babyCollection: "", babyGender: "auto" }));
+    setGenders({});
     setDraft(null);
     setSelection(new Set());
     setTab("sources");
@@ -483,6 +485,8 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
     setPage("studio");
   }
 
+  /** AI Baby: products with their own boy or girl choice, by outfit key; the others follow the batch. */
+  const [genders, setGenders] = useState<Record<string, BabyGender>>({});
   const sortingPhotos = pending.some((p) => p.sorting);
   useBabySort(viewConfig, isBaby(viewConfig.mode) && !batch, pending, setPending);
 
@@ -519,6 +523,9 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
           form.append("name", p.name);
           form.append("role", p.placed.role);
           if (p.placed.baby) form.append("baby", String(p.placed.baby));
+          const gender =
+            isBaby(effectiveConfig.mode) && genders[outfitKey(p.name, effectiveConfig.babyOutfit)];
+          if (gender) form.append("gender", gender);
           try {
             form.append("reference", await makeReference(p.file), "reference.jpg");
             await postForm(`/api/studio/upload?batch=${id}`, form);
@@ -1264,6 +1271,15 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
                           a.map((x) => (set.has(x.url) ? { ...x, role, touched: true } : x)),
                         );
                       }}
+                      genders={genders}
+                      onGender={(key, gender) =>
+                        setGenders((g) => {
+                          const next = { ...g };
+                          if (gender) next[key] = gender;
+                          else delete next[key];
+                          return next;
+                        })
+                      }
                       onBaby={(url, baby) =>
                         setPending((a) =>
                           a.map((x) => (x.url === url ? { ...x, baby, touched: true } : x)),

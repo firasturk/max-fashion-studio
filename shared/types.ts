@@ -54,6 +54,8 @@ export interface Source {
   created: number;
   /** AI Baby pack or set: the baby this photo belongs to; null when the product has one baby. */
   baby?: number | null;
+  /** AI Baby: boy or girl chosen for this product; null follows the batch. */
+  gender?: "auto" | "boy" | "girl" | null;
   /** Skill this photo runs with inside a Zaid creative direction batch; null = the batch's skill. */
   skill?: string | null;
 }

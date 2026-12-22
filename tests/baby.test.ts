@@ -9,6 +9,7 @@ import {
   buildBabyPrompt,
   expectedImages,
   cardsForSource,
+  chosenGender,
   isNotFlatLay,
   packResultName,
   parsePhotoSort,
@@ -235,12 +236,31 @@ describe("AI Baby prompt", () => {
             photos: 2,
             pose,
             outfit: covers && { ...outfit, covers, footwear, garments: [] },
+            gender: footwear ? "boy" : "girl",
             sibling: true,
             revision: true,
           });
           expect(flat(sanitizeChildPrompt(text))).toBe(flat(text));
           expect(sanitizePrompt(text)).toBe(text);
         }
+  });
+  it("follows the boy or girl choice over the clothes and the reference photo", () => {
+    const notes = "Pose: standing. Hair: long curls with a bow. Expression: smiling.";
+    const text = build({ baby: "girl" }, { gender: "boy", notes });
+    expect(text).toContain("one baby boy,");
+    expect(text).toContain("clearly a baby BOY");
+    expect(text).toContain("never decides whether");
+    expect(text).toContain("Pose: standing. Expression: smiling.");
+    expect(text).not.toContain("long curls");
+    expect(build({ baby: "girl" }, { notes })).toContain("long curls");
+    expect(build({ baby: "girl" })).toContain("one baby girl,");
+    expect(build({ baby: "either" })).toContain("one baby, 12");
+  });
+  it("lets a product differ from the batch", () => {
+    expect(chosenGender({ babyGender: "boy" }, null)).toBe("boy");
+    expect(chosenGender({ babyGender: "boy" }, "girl")).toBe("girl");
+    expect(chosenGender({ babyGender: "boy" }, "auto")).toBeNull();
+    expect(chosenGender({}, null)).toBeNull();
   });
   it("keeps garment details and drops body wording from what was read", () => {
     const text = build(

@@ -7223,3 +7223,11 @@ body {
 .baby-pick option {
   color: #111;
 }
+.folder-head .baby-pick {
+  margin: 0 0 0 auto;
+}
+@media (max-width: 700px) {
+  .folder-head {
+    flex-wrap: wrap;
+  }
+}

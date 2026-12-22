@@ -4,7 +4,7 @@ import { Check, ChevronDown, FolderOpen, Upload, X } from "lucide-react";
 import { filesFromDrop, filesFromInput, type PickedFile } from "@/lib/files";
 import type { SkillInfo, Source } from "@shared/types";
 import Picker from "./Picker";
-import { isBaby, type Config } from "@shared/config";
+import { isBaby, type BabyGender, type Config } from "@shared/config";
 import { expectedImages, outfitKey, outfitLabel, placePicked } from "@shared/baby";
 
 export interface Pending {
@@ -36,6 +36,8 @@ export default function SourcesTab({
   onRole,
   onRoles,
   onBaby,
+  genders = {},
+  onGender,
   onBatchName,
   skills = [],
   moodBoardHidden = false,
@@ -56,6 +58,10 @@ export default function SourcesTab({
   onRoles: (urls: string[], role: "lead" | "supporting") => void;
   /** AI Baby: choose which baby wears a photo. */
   onBaby?: (url: string, baby: number) => void;
+  /** AI Baby: products with their own boy or girl choice, by outfit key. */
+  genders?: Record<string, BabyGender>;
+  /** Null follows the batch again. */
+  onGender?: (key: string, gender: BabyGender | null) => void;
   /** Skills offered per photo in a saved Zaid creative direction batch. */
   skills?: SkillInfo[];
   /** The Mood board entry is hidden: it is not offered for assignment. */
@@ -185,6 +191,28 @@ export default function SourcesTab({
         : "Normal product: 1 baby";
     return `${keys.length} products, ${packs.length} pack${packs.length === 1 ? "" : "s"} or sets`;
   }
+  const productsOf = (list: Pending[]) => [
+    ...new Set(list.map((p) => outfitKey(p.name, config.babyOutfit))),
+  ];
+  const genderWord = (g: BabyGender | undefined) =>
+    g === "boy" ? "Boy" : g === "girl" ? "Girl" : "Auto";
+  /** Boy or girl for one product: beside the folder name, or on its first photo in a mixed folder. */
+  const genderPick = (key: string, label: string) => (
+    <label className="baby-pick">
+      Boy or girl
+      <select
+        aria-label={`Boy or girl for ${label}`}
+        value={genders[key] ?? ""}
+        disabled={uploading}
+        onChange={(e) => onGender?.(key, (e.target.value || null) as BabyGender | null)}
+      >
+        <option value="">Same as batch ({genderWord(config.babyGender)})</option>
+        <option value="auto">Auto</option>
+        <option value="boy">Boy</option>
+        <option value="girl">Girl</option>
+      </select>
+    </label>
+  );
   const folders = new Set(
     pending.map((p) => p.name.split("/").slice(0, -1).join("/")).filter(Boolean),
   );
@@ -424,6 +452,9 @@ export default function SourcesTab({
                                 ? `Worn by baby ${s.baby}`
                                 : "Used for the outfit"
                               : "Generated"}
+                          {baby && s.role !== "supporting" && s.gender
+                            ? ` · ${genderWord(s.gender)}`
+                            : ""}
                           {canAssignSkill && ` · ${skillTitle(s.skill ?? config.skill)}`}
                         </span>
                       </div>
@@ -437,6 +468,7 @@ export default function SourcesTab({
             const urls = list.map((p) => p.url);
             const picked = list.filter((p) => p.role === "lead").length;
             const open = !collapsed.has(dir);
+            const products = baby ? productsOf(list) : [];
             return (
               <section className="folder-group" key={dir}>
                 <header className="folder-head">
@@ -451,6 +483,7 @@ export default function SourcesTab({
                       <span className="baby-note">{productNote(list)}</span>
                     )}
                   </button>
+                  {products.length === 1 && genderPick(products[0], dir)}
                   <div className="selection-actions">
                     <button
                       className="text-button"
@@ -532,6 +565,10 @@ export default function SourcesTab({
                                 </select>
                               </label>
                             )}
+                            {products.length > 1 &&
+                              on &&
+                              firstOf(p) === p.name &&
+                              genderPick(outfitKey(p.name, config.babyOutfit), outfitLabel(p.name))}
                           </div>
                         </article>
                       );

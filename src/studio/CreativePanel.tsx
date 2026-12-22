@@ -35,6 +35,7 @@ import {
   type Config,
   isSkillCampaign,
   usesBuilder,
+  BABY_GENDERS,
   BABY_GROUPINGS,
   BABY_POSES,
   isBaby,
@@ -784,6 +785,19 @@ export default function CreativePanel({
           <div className="prompt-tip">
             To combine a top and a bottom with different product numbers, choose Same folder or All
             selected photos. Results take the product number of the first selected photo.
+          </div>
+          <label className="field-label">Boy or girl</label>
+          <Picker
+            value={config.babyGender ?? "auto"}
+            label="Boy or girl for this batch"
+            disabled={locked}
+            items={BABY_GENDERS}
+            render={(v) => (v === "auto" ? "Auto, from the clothes" : v === "boy" ? "Boy" : "Girl")}
+            onChange={(v) => onChange({ babyGender: v as Config["babyGender"] })}
+          />
+          <div className="prompt-tip">
+            For the whole batch. To change one product, use the menu next to its name in the photo
+            list. With Auto, neutral clothes can give either one.
           </div>
           <label className="field-label">Poses for this batch</label>
           <div className="baby-poses">

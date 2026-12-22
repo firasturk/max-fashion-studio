@@ -5,6 +5,7 @@
  */
 import {
   BABY_POSES,
+  type BabyGender,
   type BabyGrouping,
   type BabyPose,
   type Config,
@@ -297,6 +298,15 @@ export function parseBabyReference(text: string): string {
 
 /* ───────────── The prompt ───────────── */
 
+/** The team's boy or girl choice: the product's own, else the batch's. Null leaves it to the clothes. */
+export function chosenGender(
+  c: Pick<Config, "babyGender">,
+  product: BabyGender | null | undefined,
+): "boy" | "girl" | null {
+  const g = product ?? c.babyGender ?? "auto";
+  return g === "auto" ? null : g;
+}
+
 /** Garment words the child wording filter would take for body words. */
 function garmentText(g: string): string {
   return g
@@ -328,6 +338,8 @@ export interface BabyPromptInput {
   photos: number;
   pose: BabyPose;
   outfit?: OutfitRead | null;
+  /** Chosen by the team: wins over the clothes and the reference photo. */
+  gender?: "boy" | "girl" | null;
   /** What was read from the reference photo. */
   notes?: string;
   extra?: string;
@@ -346,8 +358,13 @@ export function buildBabyPrompt(p: BabyPromptInput): string {
   const flat = p.photos > 1 ? `Images 1 to ${p.photos}` : "Image 1";
   const inFlat = flat.replace("Image", "image");
   const ref = p.photos + 1;
-  const baby = p.outfit && p.outfit.baby !== "either" ? `baby ${p.outfit.baby}` : "baby";
-  const notes = sanitizeChildPrompt(p.notes ?? "");
+  const read = p.outfit && p.outfit.baby !== "either" ? p.outfit.baby : null;
+  const gender = p.gender ?? read;
+  const baby = gender ? `baby ${gender}` : "baby";
+  // With a choice made, the reference's hair is left out: it may belong to the other one.
+  const notes = sanitizeChildPrompt(
+    p.gender ? (p.notes ?? "").replace(/\bHair: [^.]*\.\s*/, "") : (p.notes ?? ""),
+  );
   const extra = sanitizeChildPrompt(p.extra ?? "");
   const edit = sanitizeChildPrompt(p.edit ?? "");
   const garments = sanitizeChildPrompt(
@@ -355,6 +372,8 @@ export function buildBabyPrompt(p: BabyPromptInput): string {
   );
   const parts = [
     `Photorealistic catalogue photograph for a children's clothing retailer: one ${baby}, 12 to 18 months old, fully dressed in the exact outfit from ${inFlat}.`,
+    p.gender &&
+      `BOY OR GIRL: the baby is clearly a baby ${p.gender.toUpperCase()}, with ${p.gender === "boy" ? "a simple, short baby boy's haircut" : "soft, natural baby girl's hair"}. This is decided: it wins over the reference photo and over any guess from the clothes.`,
     `PRODUCT: ${flat} ${p.photos > 1 ? "are flat lay photos of one outfit. Some of them may show the same garment from the back or close up; the baby wears each garment once, and all of them together" : "is a flat lay photo of the outfit"}. Reproduce every garment exactly: the same design, colours, print, pattern scale and position, neckline, sleeves, length, fit, hems, seams, buttons, pockets, stitching, labels, garment text and fabric texture. Never redesign, restyle, recolour, simplify, add or remove a detail. The fabric falls in natural folds as worn clothing, not flat like the product photo. Hangers, tags, pins and the background of the flat lay are not part of the product.`,
     garments && `GARMENTS IN THE PHOTOS: ${garments}`,
     p.outfit
@@ -365,7 +384,7 @@ export function buildBabyPrompt(p: BabyPromptInput): string {
       : p.outfit
         ? "FEET: no shoes and no socks. The baby is barefoot, unless the garment itself covers the feet."
         : "FEET: the baby is barefoot, unless shoes or socks are in the product photos or the garment itself covers the feet.",
-    `REFERENCE: image ${ref} sets the photograph. Follow it closely for the pose, the place and background, the props, the light, the colour mood, the camera height and distance, and the general look, hair and expression of the baby. The baby is a new, AI-generated baby and never the same person as in image ${ref}. Take no clothing, footwear, headwear or accessory from image ${ref}.`,
+    `REFERENCE: image ${ref} sets the photograph. Follow it closely for the pose, the place and background, the props, the light, the colour mood, the camera height and distance, and the ${p.gender ? "expression" : "general look, hair and expression"} of the baby. The baby is a new, AI-generated baby and never the same person as in image ${ref}. Take no clothing, footwear, headwear, jewellery or accessory from image ${ref}.${p.gender ? ` Image ${ref} never decides whether the baby is a boy or a girl.` : ""}`,
     notes && `REFERENCE READ (facts taken from image ${ref}): ${notes}`,
     p.sibling &&
       `SAME SERIES: image ${ref + 1} is a finished photograph from this shoot, with the baby wearing another item of the same pack. Take the same photograph again with the clothes changed: the same baby with the same face and hair, the same place, props, light, camera and pose. Here image ${ref + 1} decides who the baby is. ${p.outfit?.covers === "complete" ? "" : `When a basic top or bottom completes the outfit, it is exactly the same basic piece as in image ${ref + 1}. `}Take no product from image ${ref + 1}: the product comes from ${inFlat} only.`,
@@ -375,7 +394,7 @@ export function buildBabyPrompt(p: BabyPromptInput): string {
     edit &&
       `REVISION of the existing result: ${edit} Change only what is requested; keep all other details.`,
     p.revision && "The LAST image is the existing result to revise.",
-    `AVOID: a changed product, wrong colours, wrong print scale, missing or invented garment details, clothing from image ${ref}, a second baby, an adult, extra fingers, arms or legs, a doll-like or artificial look, a pasted-on look, added text, watermark, white border.`,
+    `AVOID: a changed product, wrong colours, wrong print scale, missing or invented garment details, clothing from image ${ref}, a second baby, an adult, ${p.gender ? `a baby ${p.gender === "boy" ? "girl" : "boy"}, ` : ""}earrings, jewellery, hair clips or bows that are not in the product photos, extra fingers, arms or legs, a doll-like or artificial look, a pasted-on look, added text, watermark, white border.`,
   ];
   return parts.filter(Boolean).join("\n\n");
 }

@@ -68,6 +68,7 @@ import {
   backdropColors,
   isBaby,
   isNoPrompt,
+  type BabyGender,
   type BabyPose,
   NP_BACKGROUNDS,
   NP_POSES,
@@ -106,6 +107,7 @@ import {
   OUTFIT_SCHEMA,
   babyLibrary,
   babyPoseFor,
+  chosenGender,
   babyPoses,
   buildBabyPrompt,
   isBabyLibrary,
@@ -163,6 +165,8 @@ interface SourceRow {
   skill: string | null;
   /** AI Baby pack or set: the baby this photo belongs to. */
   baby: number | null;
+  /** AI Baby: boy or girl chosen for this product; null follows the batch. */
+  gender: BabyGender | null;
 }
 
 const SUBMIT_TIMEOUT_MS = 3 * 60 * 1000; // processing without a request id for this long = lost (page reload, dropped tick)
@@ -1999,6 +2003,7 @@ async function promptFor(
     prompt = buildBabyPrompt({
       photos: roles.outfit ?? 1,
       pose: plan.pose,
+      gender: chosenGender(config, source.gender),
       outfit: plan.outfit && compact ? { ...plan.outfit, garments: [] } : plan.outfit,
       notes: compact ? undefined : plan.notes,
       extra: config.prompt,
