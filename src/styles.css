@@ -7223,8 +7223,18 @@ body {
 .baby-pick option {
   color: #111;
 }
+.folder-head .baby-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  order: 3;
+  flex-basis: 100%;
+}
+.folder-head:has(.baby-picks) {
+  flex-wrap: wrap;
+}
 .folder-head .baby-pick {
-  margin: 0 0 0 auto;
+  margin: 0;
 }
 @media (max-width: 700px) {
   .folder-head {

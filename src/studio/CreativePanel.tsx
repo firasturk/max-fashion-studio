@@ -778,9 +778,9 @@ export default function CreativePanel({
             onChange={(v) => onChange({ babyOutfit: v as Config["babyOutfit"] })}
           />
           <div className="prompt-tip">
-            Packs and sets are found automatically: each product shows how many babies it gets, one
-            image per baby, named <b>_1_1</b>, <b>_1_2</b> and so on. Correct any photo with Worn
-            by.
+            Packs and sets are found automatically and get one image per baby, named <b>_1_1</b>,{" "}
+            <b>_1_2</b> and so on. Identical items give one baby: tick a photo marked Same as to add
+            another one, in the next pose. Correct any product with its menus in the photo list.
           </div>
           <div className="prompt-tip">
             To combine a top and a bottom with different product numbers, choose Same folder or All

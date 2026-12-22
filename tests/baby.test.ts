@@ -14,6 +14,7 @@ import {
   packResultName,
   parsePhotoSort,
   placeOutfits,
+  withCopies,
   parseBabyReference,
   parseOutfitRead,
   type BabyPromptInput,
@@ -118,41 +119,78 @@ describe("AI Baby packs and sets", () => {
     for (const n of ["170507157_01.jpg", "170507157_02.jpg", "170507157_front.jpg"])
       expect(isNotFlatLay(n)).toBe(false);
   });
+  const answer = (list: [kind: string, baby: number, item: number][], pack = true) =>
+    JSON.stringify({
+      pack,
+      photos: list.map(([kind, baby, item], i) => ({ photo: i + 1, kind, baby, item, shows: "" })),
+    });
+  const F = (baby: number, item: number): [string, number, number] => ["front", baby, item];
+  const short = (r: ReturnType<typeof parsePhotoSort>) =>
+    r?.photos.map((p) => `${p.use ? "use" : "-"}${p.baby}${p.same === null ? "" : `=${p.same}`}`);
+
   it("uses only the fronts of a pack, renumbered in photo order", () => {
-    const answer = (list: [string, number][]) =>
-      JSON.stringify({
-        photos: list.map(([kind, baby], i) => ({ photo: i + 1, kind, baby, shows: "" })),
-      });
-    expect(
-      parsePhotoSort(
-        answer([
-          ["front", 4],
-          ["front", 2],
-          ["back", 0],
-          ["closeup", 2],
-          ["group", 0],
-        ]),
-        6,
-      ),
-    ).toEqual([
-      { use: true, baby: 1 },
-      { use: true, baby: 2 },
-      { use: false, baby: 1 },
-      { use: false, baby: 2 },
-      { use: false, baby: 1 },
-      { use: false, baby: 1 },
+    const r = parsePhotoSort(
+      answer([F(4, 1), F(2, 2), ["back", 0, 0], ["closeup", 2, 0], ["group", 0, 0]], false),
+      6,
+    );
+    expect(short(r)).toEqual(["use1", "use2", "-1", "-2", "-1", "-1"]);
+    expect(r?.pack).toBe(true);
+    const single = parsePhotoSort(answer([F(1, 1), ["closeup", 1, 0]], false), 2);
+    expect(short(single)).toEqual(["use1", "use1"]);
+    expect(single?.pack).toBe(false);
+    expect(parsePhotoSort(answer([["group", 0, 0]]), 1)).toBeNull();
+    expect(parsePhotoSort("sorry", 2)).toBeNull();
+  });
+  it("uses an identical item once, whichever baby the answer gives it", () => {
+    for (const babies of [
+      [1, 1, 1],
+      [1, 2, 3],
+    ])
+      expect(short(parsePhotoSort(answer(babies.map((b) => F(b, 1))), 3))).toEqual([
+        "use1",
+        "-1=0",
+        "-1=0",
+      ]);
+    // Three white and two blue ones.
+    const mixed = parsePhotoSort(answer([F(1, 1), F(2, 1), F(3, 2), F(4, 1), F(5, 2)]), 5);
+    expect(short(mixed)).toEqual(["use1", "-1=0", "use2", "-1=0", "-2=2"]);
+    // Two different tops with the same trousers stay two complete babies.
+    const set = parsePhotoSort(answer([F(1, 1), F(2, 2), F(1, 3), F(2, 3)]), 4);
+    expect(short(set)).toEqual(["use1", "use2", "use1", "use2"]);
+  });
+  it("gives every identical photo a baby number of its own, copies of a file included", () => {
+    const sort = parsePhotoSort(answer([F(1, 1), ["back", 0, 0], F(1, 1)]), 3);
+    // Photos: copy of 1, copy of 1, the front, the back, a second identical front.
+    const r = withCopies([2, 2, 2, 3, 4], sort);
+    expect(short(r)).toEqual(["-2=2", "-3=2", "use1", "-1", "-4=2"]);
+    expect(r.pack).toBe(true);
+    // Without the AI, exact copies are still found.
+    expect(short(withCopies([1, 1], null))).toEqual(["-2=1", "use1"]);
+    expect(withCopies([0, 1], null).pack).toBe(false);
+  });
+  it("names a pack _1_1 with one baby, and gives extra identical babies the next pose", () => {
+    const item = (n: number, selected: boolean, item = 1) => ({
+      ...photo(`170534307_0${n}.jpg`, n, selected),
+      item,
+      pack: true,
+    });
+    expect(placeOutfits([item(1, true), item(2, false)], "product")).toEqual([
+      { role: "lead", baby: 1 },
+      { role: "supporting", baby: null },
     ]);
     expect(
-      parsePhotoSort(
-        answer([
-          ["front", 1],
-          ["closeup", 1],
-        ]),
-        2,
-      )?.map((p) => p.use),
-    ).toEqual([true, true]);
-    expect(parsePhotoSort(answer([["group", 0]]), 1)).toBeNull();
-    expect(parsePhotoSort("sorry", 2)).toBeNull();
+      placeOutfits(
+        [item(1, true), item(2, false), item(3, true), item(4, true, 2), item(5, true)],
+        "product",
+      ),
+    ).toEqual([
+      { role: "lead", baby: 1 },
+      { role: "supporting", baby: null },
+      { role: "lead", baby: 2, repeat: 1 },
+      { role: "lead", baby: 3 },
+      { role: "lead", baby: 4, repeat: 2 },
+    ]);
+    expect(expectedImages(config, [{ ...item(1, true), role: "lead" }])).toBe(1);
   });
 });
 
@@ -216,10 +254,14 @@ describe("AI Baby prompt", () => {
     expect(buildBabyPrompt(base)).toContain("COMPLETING THE OUTFIT");
   });
   it("keeps the baby, the room and the basic piece of the first image of a pack", () => {
-    const text = build({ covers: "top" }, { photos: 1, sibling: true });
+    const text = build({ covers: "top" }, { photos: 1, sibling: "series" });
     expect(text).toContain("image 3 is a finished photograph");
     expect(text).toContain("same basic piece as in image 3");
     expect(build({})).not.toContain("SAME SERIES");
+    const own = build({}, { photos: 1, sibling: "baby" });
+    expect(own).toContain("the same baby as in image 3");
+    expect(own).toContain("light and camera come from image 2");
+    expect(own).not.toContain("SAME SERIES");
   });
   it("lets the outfit decide boy or girl, and barefoot unless footwear is supplied", () => {
     expect(build({ baby: "girl" })).toContain("one baby girl");
@@ -237,7 +279,7 @@ describe("AI Baby prompt", () => {
             pose,
             outfit: covers && { ...outfit, covers, footwear, garments: [] },
             gender: footwear ? "boy" : "girl",
-            sibling: true,
+            sibling: footwear ? "baby" : "series",
             revision: true,
           });
           expect(flat(sanitizeChildPrompt(text))).toBe(flat(text));

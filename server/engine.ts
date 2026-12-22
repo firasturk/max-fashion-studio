@@ -165,6 +165,8 @@ interface SourceRow {
   skill: string | null;
   /** AI Baby pack or set: the baby this photo belongs to. */
   baby: number | null;
+  /** AI Baby pack: this baby wears the same item as an earlier one (1 = the second in it). */
+  repeat: number | null;
   /** AI Baby: boy or girl chosen for this product; null follows the batch. */
   gender: BabyGender | null;
 }
@@ -1514,6 +1516,8 @@ interface BabyPlan {
   ref: string;
   outfit: OutfitRead | null;
   notes?: string;
+  /** Has its own pose and reference photo, not those of another baby of the pack. */
+  own?: true;
 }
 
 /** The other selected photos of the outfit this photo leads, in name order. */
@@ -1527,7 +1531,11 @@ async function outfitParts(env: Env, config: Config, source: SourceRow): Promise
   return rows.filter((r) => outfitKey(r.name, config.babyOutfit) === key && r.baby === source.baby);
 }
 
-type PackTask = TaskRow & { source_name: string; source_baby: number };
+type PackTask = TaskRow & {
+  source_name: string;
+  source_baby: number;
+  source_repeat: number | null;
+};
 
 /** The images of every pack or set in a batch, by product, baby 1 first. */
 async function packTasks(
@@ -1538,7 +1546,7 @@ async function packTasks(
   const packs = new Map<string, PackTask[]>();
   for (const t of await all<PackTask>(
     env.DB,
-    "SELECT t.*, s.name AS source_name, s.baby AS source_baby FROM tasks t JOIN sources s ON s.id = t.source WHERE t.batch = ? AND s.baby IS NOT NULL ORDER BY s.baby",
+    "SELECT t.*, s.name AS source_name, s.baby AS source_baby, s.repeat AS source_repeat FROM tasks t JOIN sources s ON s.id = t.source WHERE t.batch = ? AND s.baby IS NOT NULL ORDER BY s.baby",
     batch.id,
   )) {
     const key = outfitKey(t.source_name, config.babyOutfit);
@@ -1561,7 +1569,8 @@ async function packSibling(
   if (!source.baby || task.output) return null;
   const packs = await packTasks(env, batch, config);
   const pack = packs.get(outfitKey(source.name, config.babyOutfit)) ?? [];
-  return pack.find((t) => t.id !== task.id && !!t.output) ?? null;
+  const done = pack.filter((t) => t.id !== task.id && !!t.output);
+  return done.find((t) => !t.source_repeat) ?? done[0] ?? null;
 }
 
 /**
@@ -1583,9 +1592,17 @@ async function babyPlan(
     if (stored.baby && stored.ref && (await referenceExists(env, stored.ref)))
       return stored as BabyPlan;
   }
-  // A pack keeps the pose, the reference photo and the baby of its first result.
+  // A pack keeps the pose, the reference photo and the baby of its first result. A baby in an item
+  // that was already photographed is the same baby in a pose of its own.
   const first = sibling?.brief ? (JSON.parse(sibling.brief) as Partial<BabyPlan>) : null;
-  if (first?.baby && first.pose && first.ref && (await referenceExists(env, first.ref))) {
+  if (
+    !source.repeat &&
+    !sibling?.source_repeat &&
+    first?.baby &&
+    first.pose &&
+    first.ref &&
+    (await referenceExists(env, first.ref))
+  ) {
     const outfit = await readOutfit(env, source, parts);
     const plan: BabyPlan = {
       baby: true,
@@ -1606,7 +1623,7 @@ async function babyPlan(
     ...chosen.map(libraryOf),
   );
   const poses = chosen.filter((p) => refs.some((r) => r.skill === libraryOf(p)));
-  const pose = babyPoseFor(poses, task.card);
+  const pose = babyPoseFor(poses, task.card + (source.repeat ?? 0));
   if (!pose)
     throw new StudioError(
       config.babyCollection
@@ -1631,7 +1648,9 @@ async function babyPlan(
       used,
     ),
     outfit: await readOutfit(env, source, parts),
+    own: true,
   };
+  if (plan.outfit && first?.outfit) plan.outfit = { ...plan.outfit, baby: first.outfit.baby };
   plan.notes = await referenceNotes(env, plan.ref, "baby");
   task.brief = JSON.stringify(plan);
   await run(env.DB, "UPDATE tasks SET brief = ? WHERE id = ?", task.brief, task.id);
@@ -2008,7 +2027,7 @@ async function promptFor(
       notes: compact ? undefined : plan.notes,
       extra: config.prompt,
       edit,
-      sibling: roles.set,
+      sibling: roles.set ? (plan.own ? "baby" : "series") : undefined,
       revision: roles.revision,
     });
   } else if (SKILL_MODES.has(config.mode)) {

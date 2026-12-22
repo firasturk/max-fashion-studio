@@ -5,7 +5,13 @@ import { filesFromDrop, filesFromInput, type PickedFile } from "@/lib/files";
 import type { SkillInfo, Source } from "@shared/types";
 import Picker from "./Picker";
 import { isBaby, type BabyGender, type Config } from "@shared/config";
-import { expectedImages, outfitKey, outfitLabel, placePicked } from "@shared/baby";
+import {
+  expectedImages,
+  outfitKey,
+  outfitLabel,
+  placePicked,
+  type OutfitPlace,
+} from "@shared/baby";
 
 export interface Pending {
   file: File;
@@ -20,7 +26,15 @@ export interface Pending {
   /** Changed by hand: automatic sorting leaves it alone. */
   touched?: boolean;
   /** Role and baby this photo is uploaded with, kept for a retry. */
-  placed?: { role: "lead" | "part" | "supporting"; baby: number | null };
+  placed?: OutfitPlace;
+  /** AI Baby: the baby number the studio suggested, to go back to. */
+  sortedBaby?: number;
+  /** AI Baby: which design it shows; identical items share the number. */
+  item?: number | null;
+  /** AI Baby: name of the photo that already shows an identical item. */
+  sameAs?: string;
+  /** AI Baby: the product is a pack or a set. */
+  pack?: boolean;
 }
 
 export default function SourcesTab({
@@ -36,6 +50,7 @@ export default function SourcesTab({
   onRole,
   onRoles,
   onBaby,
+  onPack,
   genders = {},
   onGender,
   onBatchName,
@@ -58,6 +73,8 @@ export default function SourcesTab({
   onRoles: (urls: string[], role: "lead" | "supporting") => void;
   /** AI Baby: choose which baby wears a photo. */
   onBaby?: (url: string, baby: number) => void;
+  /** AI Baby: a product is a pack or set, or a normal product. */
+  onPack?: (key: string, pack: boolean) => void;
   /** AI Baby: products with their own boy or girl choice, by outfit key. */
   genders?: Record<string, BabyGender>;
   /** Null follows the batch again. */
@@ -153,13 +170,12 @@ export default function SourcesTab({
   const babies = places.filter((p) => p.role === "lead").length;
   const sorting = baby && pending.some((p) => p.sorting);
   const placeOf = new Map(places.map((p, i) => [pending[i].url, p]));
-  const productBabies = new Map<string, number>();
-  if (baby)
-    pending.forEach((p, i) => {
-      const key = outfitKey(p.name, config.babyOutfit);
-      const most = Math.max(productBabies.get(key) ?? 0, places[i].baby ?? 1);
-      productBabies.set(key, most);
-    });
+  /** Packs and sets, also with one baby: their results are named _1_1, _1_2... */
+  const packs = new Set(
+    pending
+      .filter((p, i) => baby && (p.pack || places[i].baby))
+      .map((p) => outfitKey(p.name, config.babyOutfit)),
+  );
   const sameProduct = (p: Pending) =>
     pending.filter(
       (x) =>
@@ -172,25 +188,42 @@ export default function SourcesTab({
       const at = placeOf.get(x.url);
       return at?.role === "lead" && (at.baby ?? 1) === 1;
     })?.name ?? p.name;
-  /** Every baby in use, and one more to start a new one. */
-  const babyChoices = (p: Pending) =>
-    Array.from(
-      { length: Math.max(...sameProduct(p).map((x) => x.baby ?? 1), 1) + 1 },
-      (_, i) => i + 1,
-    );
-  /** "Pack or set: 3 babies" or "Normal: 1 baby", for the products of one folder. */
+  /** The stored numbers of the babies in use; people see them as Baby 1, 2, 3 without gaps. */
+  const babyNumbers = (p: Pending) =>
+    [...new Set(sameProduct(p).map((x) => x.baby ?? 1))].sort((a, b) => a - b);
+  /** The number of a new baby: free in the whole product, unticked photos included. */
+  const newBaby = (p: Pending) => {
+    const key = outfitKey(p.name, config.babyOutfit);
+    const all = pending.filter((x) => outfitKey(x.name, config.babyOutfit) === key);
+    return Math.max(...all.map((x) => x.baby ?? 1)) + 1;
+  };
+  /** The shot part of a file name: `170534307_01.jpg` is 01. */
+  const shotLabel = (name: string) =>
+    (name.split("/").pop() ?? name)
+      .replace(/\.[^.]+$/, "")
+      .replace(new RegExp(`^${outfitLabel(name)}[\\s_-]+(?=.)`), "");
+  /** "3 babies · 9 identical", for the products of one folder. */
   function productNote(list: Pending[]): string {
     if (list.some((p) => p.sorting)) return "Sorting the photos…";
-    const used = list.filter((p) => p.role === "lead");
-    const keys = [...new Set(used.map((p) => outfitKey(p.name, config.babyOutfit)))];
-    if (!keys.length) return "";
-    const packs = keys.filter((k) => (productBabies.get(k) ?? 1) > 1);
-    if (keys.length === 1)
-      return packs.length
-        ? `Pack or set: ${productBabies.get(keys[0])} babies`
-        : "Normal product: 1 baby";
-    return `${keys.length} products, ${packs.length} pack${packs.length === 1 ? "" : "s"} or sets`;
+    const count = list.filter((p) => placeOf.get(p.url)?.role === "lead").length;
+    if (!count) return "";
+    const spare = list.filter((p) => p.sameAs && p.role !== "lead").length;
+    const total = `${count} ${count === 1 ? "baby" : "babies"}`;
+    return spare ? `${total} · ${spare} identical` : total;
   }
+  const packPick = (key: string, label: string) => (
+    <label className="baby-pick">
+      <select
+        aria-label={`Kind of product ${label}`}
+        value={packs.has(key) ? "pack" : "normal"}
+        disabled={uploading}
+        onChange={(e) => onPack?.(key, e.target.value === "pack")}
+      >
+        <option value="normal">Normal product</option>
+        <option value="pack">Pack or set</option>
+      </select>
+    </label>
+  );
   const productsOf = (list: Pending[]) => [
     ...new Set(list.map((p) => outfitKey(p.name, config.babyOutfit))),
   ];
@@ -483,7 +516,12 @@ export default function SourcesTab({
                       <span className="baby-note">{productNote(list)}</span>
                     )}
                   </button>
-                  {products.length === 1 && genderPick(products[0], dir)}
+                  {products.length === 1 && !list.some((p) => p.sorting) && (
+                    <div className="baby-picks">
+                      {packPick(products[0], dir)}
+                      {genderPick(products[0], dir)}
+                    </div>
+                  )}
                   <div className="selection-actions">
                     <button
                       className="text-button"
@@ -543,7 +581,9 @@ export default function SourcesTab({
                                   ? "Looking at this photo…"
                                   : on
                                     ? `Result ${outfitLabel(firstOf(p))}_${placeOf.get(p.url)?.baby ? `1_${placeOf.get(p.url)?.baby}` : "0_1"}`
-                                    : "Not used"
+                                    : p.sameAs
+                                      ? `Same as ${shotLabel(p.sameAs)}`
+                                      : "Not used"
                                 : on
                                   ? "Selected for generation"
                                   : "Kept in export, not generated"}
@@ -553,22 +593,37 @@ export default function SourcesTab({
                                 Worn by
                                 <select
                                   aria-label={`Baby wearing ${p.name.split("/").pop()}`}
-                                  value={p.baby ?? 1}
+                                  value={babyNumbers(p).indexOf(p.baby ?? 1) + 1}
                                   disabled={uploading}
-                                  onChange={(e) => onBaby?.(p.url, Number(e.target.value))}
+                                  onChange={(e) =>
+                                    onBaby?.(
+                                      p.url,
+                                      babyNumbers(p)[Number(e.target.value) - 1] ?? newBaby(p),
+                                    )
+                                  }
                                 >
-                                  {babyChoices(p).map((n) => (
-                                    <option key={n} value={n}>
-                                      Baby {n}
-                                    </option>
-                                  ))}
+                                  {[...babyNumbers(p), 0]
+                                    .map((_, i) => i + 1)
+                                    .map((n) => (
+                                      <option key={n} value={n}>
+                                        Baby {n}
+                                      </option>
+                                    ))}
                                 </select>
                               </label>
                             )}
-                            {products.length > 1 &&
-                              on &&
-                              firstOf(p) === p.name &&
-                              genderPick(outfitKey(p.name, config.babyOutfit), outfitLabel(p.name))}
+                            {products.length > 1 && on && !p.sorting && firstOf(p) === p.name && (
+                              <>
+                                {packPick(
+                                  outfitKey(p.name, config.babyOutfit),
+                                  outfitLabel(p.name),
+                                )}
+                                {genderPick(
+                                  outfitKey(p.name, config.babyOutfit),
+                                  outfitLabel(p.name),
+                                )}
+                              </>
+                            )}
                           </div>
                         </article>
                       );

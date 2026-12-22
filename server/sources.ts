@@ -19,6 +19,8 @@ export interface NewSource {
   skill?: string | null;
   /** AI Baby pack or set: the baby that wears this photo. */
   baby?: number | null;
+  /** AI Baby pack: this baby wears the same item as an earlier one (1 = the second in it). */
+  repeat?: number | null;
   /** AI Baby: boy or girl chosen for this product; null follows the batch. */
   gender?: BabyGender | null;
 }
@@ -26,7 +28,7 @@ export interface NewSource {
 export async function insertSource(env: Env, config: Config, s: NewSource): Promise<void> {
   const statements = [
     env.DB.prepare(
-      "INSERT INTO sources (id, batch, name, stem, key, reference_key, mime, size, role, skill, baby, gender, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO sources (id, batch, name, stem, key, reference_key, mime, size, role, skill, baby, repeat, gender, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).bind(
       s.id,
       s.batch,
@@ -39,6 +41,7 @@ export async function insertSource(env: Env, config: Config, s: NewSource): Prom
       s.role,
       s.skill ?? null,
       s.baby ?? null,
+      s.repeat ?? null,
       s.gender ?? null,
       now(),
     ),

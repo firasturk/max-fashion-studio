@@ -2,16 +2,39 @@ import { useEffect, useRef, type Dispatch, type SetStateAction } from "react";
 import { toast } from "sonner";
 import { postForm } from "@/api";
 import { makeReference } from "@/lib/image";
-import { MAX_SORT_PHOTOS, isNotFlatLay, outfitKey, type PhotoSort } from "@shared/baby";
+import {
+  MAX_SORT_PHOTOS,
+  isNotFlatLay,
+  outfitKey,
+  withCopies,
+  type ProductSort,
+} from "@shared/baby";
 import type { Config } from "@shared/config";
 import type { Pending } from "./SourcesTab";
 
 const AT_ONCE = 3;
 
+/** For every photo the position of the photo it is an exact copy of ("..._01 copy 2"), or its own. */
+async function findCopies(group: Pending[]): Promise<number[]> {
+  const hashes = await Promise.all(
+    group.map(async (p) => {
+      // Files of a different size cannot be copies, so most photos are never read in full.
+      if (!group.some((x) => x !== p && x.file.size === p.file.size)) return p.url;
+      const hash = await crypto.subtle.digest("SHA-256", await p.file.arrayBuffer());
+      return Array.from(new Uint8Array(hash)).join();
+    }),
+  );
+  return hashes.map((h) => {
+    const alike = group.map((_, i) => i).filter((i) => hashes[i] === h);
+    // The original has the shortest name.
+    return alike.reduce((a, b) => (group[b].name.length < group[a].name.length ? b : a));
+  });
+}
+
 /**
  * AI Baby: every newly added product is looked at once. The studio unticks what is not a flat lay
  * front (tags, packaging, backs, group shots, earlier results) and says which baby wears each
- * photo. Whatever the person changes by hand is never overwritten.
+ * photo. Of identical items only one stays ticked. Whatever the person changes by hand is never overwritten.
  */
 export function useBabySort(
   config: Config,
@@ -41,7 +64,7 @@ export function useBabySort(
       .map((g) => g.filter((p) => !isNotFlatLay(p.name)))
       // A folder arrives in any order; the babies are numbered in the order of the file names.
       .map((g) => g.sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true })))
-      .filter((g) => g.length > 1 && g.length <= MAX_SORT_PHOTOS && !g.some((p) => p.touched));
+      .filter((g) => g.length > 1 && !g.some((p) => p.touched));
     const waiting = new Set(jobs.flat().map((p) => p.url));
     patch(new Set([...out, ...waiting]), (p) => ({
       ...(out.has(p.url) && !p.touched ? { role: "supporting" as const } : {}),
@@ -53,26 +76,37 @@ export function useBabySort(
       const group = queue.current.shift();
       if (!group) return;
       running.current++;
-      let sorted: PhotoSort[] | null = null;
+      let copyOf = group.map((_, i) => i);
+      let sort: ProductSort | null = null;
       try {
-        const form = new FormData();
-        for (const p of group) form.append("file", await makeReference(p.file, 640, 0.85), "p.jpg");
-        sorted = (await postForm<{ photos: PhotoSort[] | null }>("/api/studio/baby-sort", form))
-          .photos;
+        copyOf = await findCopies(group);
+        const originals = group.filter((_, i) => copyOf[i] === i);
+        if (originals.length > 1 && originals.length <= MAX_SORT_PHOTOS) {
+          const form = new FormData();
+          for (const p of originals)
+            form.append("file", await makeReference(p.file, 640, 0.85), "p.jpg");
+          sort = (await postForm<{ sort: ProductSort | null }>("/api/studio/baby-sort", form)).sort;
+        }
       } catch (e) {
         toast.error(
           `The photos could not be sorted (${(e as Error).message}). Tick them and choose the baby yourself.`,
           { id: "baby-sort" },
         );
       }
+      const { pack, photos } = withCopies(copyOf, sort);
       const at = new Map(group.map((p, i) => [p.url, i]));
       patch(new Set(at.keys()), (p) => {
-        const s = sorted?.[at.get(p.url)!];
+        const s = photos[at.get(p.url)!];
+        // Not sorted: only exact copies are unticked, the rest stays as it was.
+        if (p.touched || (!sort && !pack)) return { sorting: false };
         return {
           sorting: false,
-          ...(s && !p.touched
-            ? { role: s.use ? ("lead" as const) : ("supporting" as const), baby: s.baby }
-            : {}),
+          role: s.use ? ("lead" as const) : ("supporting" as const),
+          baby: s.baby,
+          sortedBaby: s.baby,
+          item: s.item,
+          sameAs: s.same === null ? undefined : group[s.same].name,
+          pack,
         };
       });
       running.current--;

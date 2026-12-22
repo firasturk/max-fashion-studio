@@ -523,6 +523,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
           form.append("name", p.name);
           form.append("role", p.placed.role);
           if (p.placed.baby) form.append("baby", String(p.placed.baby));
+          if (p.placed.repeat) form.append("repeat", String(p.placed.repeat));
           const gender =
             isBaby(effectiveConfig.mode) && genders[outfitKey(p.name, effectiveConfig.babyOutfit)];
           if (gender) form.append("gender", gender);
@@ -1271,6 +1272,15 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
                           a.map((x) => (set.has(x.url) ? { ...x, role, touched: true } : x)),
                         );
                       }}
+                      onPack={(key, pack) =>
+                        setPending((a) =>
+                          a.map((x) =>
+                            outfitKey(x.name, viewConfig.babyOutfit) === key
+                              ? { ...x, pack, baby: pack ? x.sortedBaby : 1, touched: true }
+                              : x,
+                          ),
+                        )
+                      }
                       genders={genders}
                       onGender={(key, gender) =>
                         setGenders((g) => {

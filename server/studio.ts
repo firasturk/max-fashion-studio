@@ -180,7 +180,7 @@ async function batchPayload(env: Env, b: BatchRow) {
   const [sources, tasks] = await Promise.all([
     all<Source>(
       env.DB,
-      "SELECT id, name, mime, size, role, created, skill, baby, gender FROM sources WHERE batch = ? ORDER BY name",
+      "SELECT id, name, mime, size, role, created, skill, baby, repeat, gender FROM sources WHERE batch = ? ORDER BY name",
       b.id,
     ),
     all<Task>(
@@ -1151,7 +1151,7 @@ studioRoutes.post("/baby-sort", async (c) => {
     photos.push({ bytes: await f.arrayBuffer(), mime: f.type });
   }
   const answer = await askVision(c.env, SORT_INSTRUCTION, photos, SORT_SCHEMA);
-  return c.json({ photos: parsePhotoSort(answer, photos.length) });
+  return c.json({ sort: parsePhotoSort(answer, photos.length) });
 });
 
 /* AI Baby: special collections of reference photos. */
@@ -1890,7 +1890,11 @@ studioRoutes.post("/upload", async (c) => {
   const sent = form.get("role");
   const role =
     sent === "supporting" ? "supporting" : sent === "part" && isBaby(config.mode) ? "part" : "lead";
-  const baby = isBaby(config.mode) ? Number(form.get("baby")) : 0;
+  // A small whole number sent with the photo, or null.
+  const count = (field: string) => {
+    const n = isBaby(config.mode) ? Number(form.get(field)) : 0;
+    return Number.isInteger(n) && n > 0 && n < 100 ? n : null;
+  };
   const gender = isBaby(config.mode) ? BABY_GENDERS.find((g) => g === form.get("gender")) : null;
   const id = uuid();
   const key = `${user.id}/${b.id}/source/${id}`;
@@ -1918,7 +1922,8 @@ studioRoutes.post("/upload", async (c) => {
       mime: f.type,
       size: f.size,
       role,
-      baby: Number.isInteger(baby) && baby > 0 && baby < 100 ? baby : null,
+      baby: count("baby"),
+      repeat: count("repeat"),
       gender: gender ?? null,
     });
   } catch (e) {
