@@ -780,7 +780,9 @@ export default function CreativePanel({
           <div className="prompt-tip">
             Packs and sets are found automatically and get one image per baby, named <b>_1_1</b>,{" "}
             <b>_1_2</b> and so on. Identical items give one baby: tick a photo marked Same as to add
-            another one, in the next pose. Correct any product with its menus in the photo list.
+            another one. The babies of a pack share one room and take different photos of the first
+            chosen pose, repeating them when there are too few. Correct any product with its menus
+            in the photo list.
           </div>
           <div className="prompt-tip">
             To combine a top and a bottom with different product numbers, choose Same folder or All

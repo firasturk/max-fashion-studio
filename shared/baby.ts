@@ -56,6 +56,21 @@ export function babyPoseFor(poses: BabyPose[], card: number): BabyPose | null {
   return poses.length ? poses[(card - 1) % poses.length] : null;
 }
 
+/**
+ * The reference photo of one baby in a pack: the pack goes through its library in order, starting
+ * at the photo of the baby that was made first, so poses only repeat once all have been used.
+ * `made` is that baby's number and photo.
+ */
+export function packReference(
+  library: string[],
+  made: { baby: number; ref: string },
+  baby: number,
+): string {
+  const n = library.length;
+  const from = Math.max(0, library.indexOf(made.ref));
+  return library[(((from + baby - made.baby) % n) + n) % n] ?? made.ref;
+}
+
 /* ───────────── Which photos make one outfit ───────────── */
 
 const PRODUCT_NUMBER = /^(\d{6,})(?!\d)/;
@@ -88,16 +103,12 @@ export type SourceRole = "lead" | "part" | "supporting";
 export interface OutfitPlace {
   role: SourceRole;
   baby: number | null;
-  /** This baby wears the same item as an earlier one: 1 for the second baby in it, 2 for the third... */
-  repeat?: number;
 }
 
 export interface OutfitPhoto {
   name: string;
   selected: boolean;
   baby?: number;
-  /** Which design it shows: photos of identical items share the number. */
-  item?: number | null;
   /** The product is sold as a pack or a set. */
   pack?: boolean;
 }
@@ -125,19 +136,11 @@ export function placeOutfits(photos: OutfitPhoto[], by: BabyGrouping | undefined
     });
   for (const [key, babies] of products) {
     const pack = babies.size > 1 || packs.has(key);
-    const worn: Set<number>[] = [];
     [...babies.keys()]
       .sort((a, b) => a - b)
       .forEach((n, rank) => {
-        const at = babies.get(n)!;
-        const items = new Set(at.flatMap((i) => photos[i].item ?? []));
-        const repeat = items.size
-          ? worn.filter((w) => [...items].every((i) => w.has(i))).length
-          : 0;
-        worn.push(items);
-        at.forEach((i, k) => {
+        babies.get(n)!.forEach((i, k) => {
           out[i] = { role: k ? "part" : "lead", baby: pack ? rank + 1 : null };
-          if (repeat) out[i].repeat = repeat;
         });
       });
   }
@@ -436,10 +439,11 @@ export interface BabyPromptInput {
   extra?: string;
   edit?: string;
   /**
-   * Pack or set: the result of another baby of the same product follows the reference photo.
-   * series: the same photograph with other clothes. baby: the same baby in a pose of its own.
+   * Pack or set, for every baby after the first: the reference photo gives only the pose. The
+   * baby and the room come from another baby's result, attached after the reference photo
+   * (series), or from the existing result that is being revised (result).
    */
-  sibling?: "series" | "baby";
+  room?: "series" | "result";
   /** The latest result is attached last. */
   revision?: boolean;
 }
@@ -456,8 +460,11 @@ export function buildBabyPrompt(p: BabyPromptInput): string {
   const gender = p.gender ?? read;
   const baby = gender ? `baby ${gender}` : "baby";
   // With a choice made, the reference's hair is left out: it may belong to the other one.
+  const leaveOut = p.room ? "Place|Light|Camera|Hair" : p.gender ? "Hair" : null;
   const notes = sanitizeChildPrompt(
-    p.gender ? (p.notes ?? "").replace(/\bHair: [^.]*\.\s*/, "") : (p.notes ?? ""),
+    leaveOut
+      ? (p.notes ?? "").replace(new RegExp(`\\b(?:${leaveOut}): [^.]*\\.\\s*`, "g"), "")
+      : (p.notes ?? ""),
   );
   const extra = sanitizeChildPrompt(p.extra ?? "");
   const edit = sanitizeChildPrompt(p.edit ?? "");
@@ -478,12 +485,14 @@ export function buildBabyPrompt(p: BabyPromptInput): string {
       : p.outfit
         ? "FEET: no shoes and no socks. The baby is barefoot, unless the garment itself covers the feet."
         : "FEET: the baby is barefoot, unless shoes or socks are in the product photos or the garment itself covers the feet.",
-    `REFERENCE: image ${ref} sets the photograph. Follow it closely for the pose, the place and background, the props, the light, the colour mood, the camera height and distance, and the ${p.gender ? "expression" : "general look, hair and expression"} of the baby. The baby is a new, AI-generated baby and never the same person as in image ${ref}. Take no clothing, footwear, headwear, jewellery or accessory from image ${ref}.${p.gender ? ` Image ${ref} never decides whether the baby is a boy or a girl.` : ""}`,
+    p.room
+      ? `REFERENCE: image ${ref} sets only the POSE. Follow it closely for how the baby stands, sits or lies, the arms and legs, the way the baby is turned and looks, and the expression. Take nothing else from image ${ref}: not its place, background, props, light or colours, not the hair or the look of its baby, and no clothing, footwear, headwear, jewellery or accessory.${p.gender ? ` Image ${ref} never decides whether the baby is a boy or a girl.` : ""}`
+      : `REFERENCE: image ${ref} sets the photograph. Follow it closely for the pose, the place and background, the props, the light, the colour mood, the camera height and distance, and the ${p.gender ? "expression" : "general look, hair and expression"} of the baby. The baby is a new, AI-generated baby and never the same person as in image ${ref}. Take no clothing, footwear, headwear, jewellery or accessory from image ${ref}.${p.gender ? ` Image ${ref} never decides whether the baby is a boy or a girl.` : ""}`,
     notes && `REFERENCE READ (facts taken from image ${ref}): ${notes}`,
-    p.sibling === "series" &&
-      `SAME SERIES: image ${ref + 1} is a finished photograph from this shoot, with the baby wearing another item of the same pack. Take the same photograph again with the clothes changed: the same baby with the same face and hair, the same place, props, light, camera and pose. Here image ${ref + 1} decides who the baby is. ${p.outfit?.covers === "complete" ? "" : `When a basic top or bottom completes the outfit, it is exactly the same basic piece as in image ${ref + 1}. `}Take no product from image ${ref + 1}: the product comes from ${inFlat} only.`,
-    p.sibling === "baby" &&
-      `SAME BABY: image ${ref + 1} is a finished photograph from this shoot. The baby is the same baby as in image ${ref + 1}, with the same face and hair; here image ${ref + 1} decides who the baby is. ${p.outfit?.covers === "complete" ? "" : `When a basic top or bottom completes the outfit, it is exactly the same basic piece as in image ${ref + 1}. `}Take nothing else from image ${ref + 1}: this is a new photograph, and the pose, place, props, light and camera come from image ${ref}.`,
+    p.room === "series" &&
+      `SAME SERIES: image ${ref + 1} is a finished photograph from this shoot, with the baby wearing another item of the same pack. This is the next photograph of the same shoot, taken in the same spot: the same baby with the same face and hair, the same place, background, props, light, colour mood and camera distance. Only the clothes and the pose are different. Here image ${ref + 1} decides who the baby is and where the photograph is taken; the pose comes from image ${ref}, not from image ${ref + 1}. ${p.outfit?.covers === "complete" ? "" : `When a basic top or bottom completes the outfit, it is exactly the same basic piece as in image ${ref + 1}. `}Take no product from image ${ref + 1}: the product comes from ${inFlat} only.`,
+    p.room === "result" &&
+      "SAME SERIES: the baby, the place, the background, the props and the light stay exactly as in the existing result.",
     `POSE: ${POSE_RULE[p.pose]}, in the same pose as in image ${ref}, natural, comfortable and safe for this age. The outfit stays clearly visible and nothing hides it.`,
     "COMPOSITION: exactly one baby, centred in the frame with equal space left and right, completely inside the frame. The setting fills the whole frame to every edge, with no borders.",
     extra && `EXTRA REQUEST: ${extra}`,

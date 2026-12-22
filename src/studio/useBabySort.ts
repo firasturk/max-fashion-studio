@@ -104,7 +104,6 @@ export function useBabySort(
           role: s.use ? ("lead" as const) : ("supporting" as const),
           baby: s.baby,
           sortedBaby: s.baby,
-          item: s.item,
           sameAs: s.same === null ? undefined : group[s.same].name,
           pack,
         };

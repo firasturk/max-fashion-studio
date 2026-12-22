@@ -13,6 +13,7 @@ import {
   isNotFlatLay,
   packResultName,
   parsePhotoSort,
+  packReference,
   placeOutfits,
   withCopies,
   parseBabyReference,
@@ -168,10 +169,9 @@ describe("AI Baby packs and sets", () => {
     expect(short(withCopies([1, 1], null))).toEqual(["-2=1", "use1"]);
     expect(withCopies([0, 1], null).pack).toBe(false);
   });
-  it("names a pack _1_1 with one baby, and gives extra identical babies the next pose", () => {
-    const item = (n: number, selected: boolean, item = 1) => ({
+  it("names a pack _1_1 with one baby, and one more for each identical item ticked", () => {
+    const item = (n: number, selected: boolean) => ({
       ...photo(`170534307_0${n}.jpg`, n, selected),
-      item,
       pack: true,
     });
     expect(placeOutfits([item(1, true), item(2, false)], "product")).toEqual([
@@ -180,15 +180,15 @@ describe("AI Baby packs and sets", () => {
     ]);
     expect(
       placeOutfits(
-        [item(1, true), item(2, false), item(3, true), item(4, true, 2), item(5, true)],
+        [item(1, true), item(2, false), item(3, true), item(4, true), item(5, true)],
         "product",
       ),
     ).toEqual([
       { role: "lead", baby: 1 },
       { role: "supporting", baby: null },
-      { role: "lead", baby: 2, repeat: 1 },
+      { role: "lead", baby: 2 },
       { role: "lead", baby: 3 },
-      { role: "lead", baby: 4, repeat: 2 },
+      { role: "lead", baby: 4 },
     ]);
     expect(expectedImages(config, [{ ...item(1, true), role: "lead" }])).toBe(1);
   });
@@ -254,14 +254,31 @@ describe("AI Baby prompt", () => {
     expect(buildBabyPrompt(base)).toContain("COMPLETING THE OUTFIT");
   });
   it("keeps the baby, the room and the basic piece of the first image of a pack", () => {
-    const text = build({ covers: "top" }, { photos: 1, sibling: "series" });
+    const notes =
+      "Pose: arms up. Place: a park. Light: hard sun. Camera: low. Hair: curls. Expression: calm.";
+    const text = build({ covers: "top" }, { photos: 1, room: "series", notes });
     expect(text).toContain("image 3 is a finished photograph");
     expect(text).toContain("same basic piece as in image 3");
+    // Another pose: the reference gives that and nothing else.
+    expect(text).toContain("image 2 sets only the POSE");
+    expect(text).toContain("the pose comes from image 2, not from image 3");
+    expect(text).toContain("Pose: arms up. Expression: calm.");
+    expect(text).not.toContain("park");
+    expect(text).not.toContain("sets the photograph");
     expect(build({})).not.toContain("SAME SERIES");
-    const own = build({}, { photos: 1, sibling: "baby" });
-    expect(own).toContain("the same baby as in image 3");
-    expect(own).toContain("light and camera come from image 2");
-    expect(own).not.toContain("SAME SERIES");
+    const revised = build({}, { photos: 1, room: "result", edit: "Brighter.", revision: true });
+    expect(revised).toContain("stay exactly as in the existing result");
+    expect(revised).not.toContain("image 3");
+  });
+  it("gives the babies of a pack different photos, repeating them evenly when there are too few", () => {
+    const library = ["a", "b", "c", "d"];
+    const pack = (size: number, made: { baby: number; ref: string }) =>
+      Array.from({ length: size }, (_, i) => packReference(library, made, i + 1)).join("");
+    expect(pack(4, { baby: 1, ref: "c" })).toBe("cdab");
+    expect(pack(10, { baby: 1, ref: "a" })).toBe("abcdabcdab");
+    // The same order whichever baby was made first.
+    expect(pack(10, { baby: 3, ref: "c" })).toBe("abcdabcdab");
+    expect(packReference(["a"], { baby: 1, ref: "a" }, 7)).toBe("a");
   });
   it("lets the outfit decide boy or girl, and barefoot unless footwear is supplied", () => {
     expect(build({ baby: "girl" })).toContain("one baby girl");
@@ -279,7 +296,7 @@ describe("AI Baby prompt", () => {
             pose,
             outfit: covers && { ...outfit, covers, footwear, garments: [] },
             gender: footwear ? "boy" : "girl",
-            sibling: footwear ? "baby" : "series",
+            room: footwear ? "result" : "series",
             revision: true,
           });
           expect(flat(sanitizeChildPrompt(text))).toBe(flat(text));

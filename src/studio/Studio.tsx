@@ -523,7 +523,6 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
           form.append("name", p.name);
           form.append("role", p.placed.role);
           if (p.placed.baby) form.append("baby", String(p.placed.baby));
-          if (p.placed.repeat) form.append("repeat", String(p.placed.repeat));
           const gender =
             isBaby(effectiveConfig.mode) && genders[outfitKey(p.name, effectiveConfig.babyOutfit)];
           if (gender) form.append("gender", gender);

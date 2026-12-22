@@ -29,8 +29,6 @@ export interface Pending {
   placed?: OutfitPlace;
   /** AI Baby: the baby number the studio suggested, to go back to. */
   sortedBaby?: number;
-  /** AI Baby: which design it shows; identical items share the number. */
-  item?: number | null;
   /** AI Baby: name of the photo that already shows an identical item. */
   sameAs?: string;
   /** AI Baby: the product is a pack or a set. */
