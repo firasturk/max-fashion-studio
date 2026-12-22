@@ -17,6 +17,7 @@ import { toast } from "sonner";
 import { del, get, post } from "@/api";
 import { Switch } from "@/components/ui/switch";
 import Picker from "./Picker";
+import BabyCollections from "./BabyCollections";
 const SkillDialog = lazyScreen(() => import("./SkillDialog"));
 import { ChevronDown, Plus, RotateCcw, Star } from "lucide-react";
 const ReferenceLibrary = lazyScreen(() => import("./ReferenceLibrary"));
@@ -809,11 +810,16 @@ export default function CreativePanel({
                   .join(" and ")} only. Choose ${poses.length} for one of each.`
               : "Images take the poses in turn. A library without photos is left out."}
           </div>
+          <BabyCollections
+            value={config.babyCollection ?? ""}
+            locked={locked}
+            onChange={(babyCollection) => onChange({ babyCollection })}
+          />
           <Suspense fallback={null}>
             {BABY_POSES.map((p) => (
               <ReferenceLibrary
-                key={p}
-                skill={babyLibrary(p)}
+                key={babyLibrary(p, config.babyCollection)}
+                skill={babyLibrary(p, config.babyCollection)}
                 title={`${BABY_POSE_LABEL[p]} baby`}
                 hint="Each image follows the pose, background and look of one of them; the baby is always a new one and the clothes are never copied."
               />

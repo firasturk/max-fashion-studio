@@ -468,6 +468,8 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
     for (const p of pending) URL.revokeObjectURL(p.url);
     setPending([]);
     setBatchName("");
+    // Every new batch starts on the normal AI Baby photos; a special collection is chosen on purpose.
+    setConfig((c) => ({ ...c, babyCollection: "" }));
     setDraft(null);
     setSelection(new Set());
     setTab("sources");

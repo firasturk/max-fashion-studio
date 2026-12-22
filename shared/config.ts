@@ -88,6 +88,8 @@ export interface Config {
   /** AI Baby: the pose libraries in use, and which photos make one outfit. */
   babyPoses?: BabyPose[];
   babyOutfit?: BabyGrouping;
+  /** AI Baby: id of a special collection of reference photos; empty uses the normal libraries. */
+  babyCollection?: string;
 }
 
 export const FABRIC_CARD = 6;
@@ -147,6 +149,7 @@ export const DEFAULT_CONFIG: Config = {
   center: true,
   babyPoses: [...BABY_POSES],
   babyOutfit: "product",
+  babyCollection: "",
 };
 
 /** Validation that depends on more than one field. Returns an error message or null. */

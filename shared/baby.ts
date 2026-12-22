@@ -20,12 +20,30 @@ export const BABY_POSE_LABEL: Record<BabyPose, string> = {
   lying: "Lying",
 };
 
-/** Reference-library id of one pose. */
-export function babyLibrary(pose: BabyPose): string {
-  return `baby-${pose}`;
+/** A special collection: its own standing, seated and lying photos, apart from the normal ones. */
+export interface BabyCollection {
+  id: string;
+  name: string;
 }
 
-export const BABY_LIBRARIES = BABY_POSES.map(babyLibrary);
+export function newCollectionId(): string {
+  return `c${crypto.randomUUID().slice(0, 8)}`;
+}
+
+/** Reference-library id of one pose, in a special collection when one is given. */
+export function babyLibrary(pose: BabyPose, collection?: string): string {
+  return collection ? `baby-${pose}-${collection}` : `baby-${pose}`;
+}
+
+/** SQL LIKE patterns that find the libraries of every collection, the normal ones included. */
+export const BABY_LIBRARY_PATTERNS = BABY_POSES.flatMap((p) => [
+  babyLibrary(p),
+  babyLibrary(p, "c________"),
+]);
+
+export function isBabyLibrary(id: string): boolean {
+  return /^baby-(standing|seated|lying)(-c[0-9a-f]{8})?$/.test(id);
+}
 
 /** The poses a batch uses, in library order. */
 export function babyPoses(c: Pick<Config, "babyPoses">): BabyPose[] {

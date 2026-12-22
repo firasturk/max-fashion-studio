@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  babyLibrary,
+  isBabyLibrary,
+  newCollectionId,
   babyPoseFor,
   babyPoses,
   babySourceName,
@@ -78,8 +81,28 @@ describe("AI Baby settings", () => {
     expect(validateConfig(config)).toBeNull();
     expect(validateConfig({ ...config, input: "model" })).toContain("flat lay");
     expect(validateConfig({ ...config, babyPoses: [] })).toContain("pose");
-    const old = { ...DEFAULT_CONFIG, babyPoses: undefined, babyOutfit: undefined };
+    const old = {
+      ...DEFAULT_CONFIG,
+      babyPoses: undefined,
+      babyOutfit: undefined,
+      babyCollection: undefined,
+    };
     expect(configSchema.safeParse(old).success).toBe(true);
+  });
+});
+
+describe("AI Baby collections", () => {
+  it("keeps the photos of a special collection apart from the normal ones", () => {
+    const id = newCollectionId();
+    expect(babyLibrary("seated")).toBe("baby-seated");
+    expect(babyLibrary("seated", "")).toBe("baby-seated");
+    const special = babyLibrary("standing", id);
+    expect(special).toBe(`baby-standing-${id}`);
+    expect(isBabyLibrary(special)).toBe(true);
+    expect(special).toMatch(/^[a-z0-9-]{1,40}$/);
+    expect(isBabyLibrary("baby-summer")).toBe(false);
+    expect(configSchema.safeParse({ ...config, babyCollection: id }).success).toBe(true);
+    expect(configSchema.safeParse({ ...config, babyCollection: "../x" }).success).toBe(false);
   });
 });
 

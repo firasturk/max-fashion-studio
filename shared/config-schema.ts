@@ -49,6 +49,10 @@ export const configSchema = z.object({
   center: z.boolean(),
   babyPoses: z.array(z.enum(BABY_POSES)).max(BABY_POSES.length).optional(),
   babyOutfit: z.enum(BABY_GROUPINGS).optional(),
+  babyCollection: z
+    .string()
+    .regex(/^(c[0-9a-f]{8})?$/)
+    .optional(),
 });
 
 /** Compile-time check that the schema produces exactly the shared Config shape. */

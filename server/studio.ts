@@ -114,6 +114,7 @@ import { configSchema } from "@shared/config-schema";
 import { buildPrompt } from "@shared/prompts";
 import { stemOf, stemKey, isValidSourceName, relativeUploadName } from "@shared/naming";
 import { insertSource } from "./sources";
+import { createCollection, deleteCollection, listCollections, renameCollection } from "./baby";
 import { syncTracker, trackerView } from "./tracker";
 import {
   approveFolder,
@@ -1130,6 +1131,26 @@ studioRoutes.get("/references/:id/file", async (c) => {
     },
   });
 });
+
+/* AI Baby: special collections of reference photos. */
+const collectionName = z.object({ name: z.string().trim().min(1).max(60) });
+
+studioRoutes.get("/baby-collections", async (c) =>
+  c.json({ collections: await listCollections(c.env) }),
+);
+
+studioRoutes.post("/baby-collections", async (c) =>
+  c.json(await createCollection(c.env, (await body(c, collectionName)).name)),
+);
+
+studioRoutes.put("/baby-collections/:id", async (c) => {
+  const { name } = await body(c, collectionName);
+  return c.json({ collections: await renameCollection(c.env, c.req.param("id"), name) });
+});
+
+studioRoutes.delete("/baby-collections/:id", async (c) =>
+  c.json({ collections: await deleteCollection(c.env, c.req.param("id")) }),
+);
 
 /** Looping hero video for the studio page (admin-uploaded, stored in R2). Supports byte ranges. */
 studioRoutes.get("/hero", async (c) => {

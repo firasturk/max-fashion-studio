@@ -99,7 +99,7 @@ import {
   sanitizePrompt,
 } from "@shared/safety";
 import {
-  BABY_LIBRARIES,
+  BABY_LIBRARY_PATTERNS,
   BABY_REFERENCE_INSTRUCTION,
   BABY_REFERENCE_SCHEMA,
   OUTFIT_READ_INSTRUCTION,
@@ -108,6 +108,7 @@ import {
   babyPoseFor,
   babyPoses,
   buildBabyPrompt,
+  isBabyLibrary,
   outfitKey,
   parseBabyReference,
   parseOutfitRead,
@@ -1527,16 +1528,20 @@ async function babyPlan(
     if (stored.baby && stored.ref && (await referenceExists(env, stored.ref)))
       return stored as BabyPlan;
   }
+  const libraryOf = (p: BabyPose) => babyLibrary(p, config.babyCollection);
+  const chosen = babyPoses(config);
   const refs = await all<{ id: string; skill: string }>(
     env.DB,
-    `SELECT id, skill FROM refs WHERE skill IN (${BABY_LIBRARIES.map(() => "?").join(", ")}) ORDER BY created`,
-    ...BABY_LIBRARIES,
+    `SELECT id, skill FROM refs WHERE skill IN (${chosen.map(() => "?").join(", ")}) ORDER BY created`,
+    ...chosen.map(libraryOf),
   );
-  const poses = babyPoses(config).filter((p) => refs.some((r) => r.skill === babyLibrary(p)));
+  const poses = chosen.filter((p) => refs.some((r) => r.skill === libraryOf(p)));
   const pose = babyPoseFor(poses, task.card);
   if (!pose)
     throw new StudioError(
-      "AI Baby needs reference photos: add some to the Standing, Seated or Lying library first.",
+      config.babyCollection
+        ? "The collection chosen for this batch has no reference photos for the chosen poses: add some, or choose another collection."
+        : "AI Baby needs reference photos: add some to the Standing, Seated or Lying library first.",
       428,
       true,
     );
@@ -1552,7 +1557,7 @@ async function babyPlan(
     baby: true,
     pose,
     ref: pickLeastUsed(
-      refs.filter((r) => r.skill === babyLibrary(pose)),
+      refs.filter((r) => r.skill === libraryOf(pose)),
       used,
     ),
     outfit: await readOutfit(env, source, parts),
@@ -1616,7 +1621,7 @@ export type ReferenceKind = "scene" | "pose" | "baby";
 export function referenceKind(library: string): ReferenceKind | null {
   if (library === NP_POSES) return "pose";
   if (library === NP_BACKGROUNDS) return "scene";
-  return BABY_LIBRARIES.includes(library) ? "baby" : null;
+  return isBabyLibrary(library) ? "baby" : null;
 }
 
 /**
@@ -1645,7 +1650,7 @@ export async function referenceNotes(
   }
 }
 
-const READ_LIBRARIES = [NP_BACKGROUNDS, NP_POSES, ...BABY_LIBRARIES];
+const READ_LIBRARIES = [NP_BACKGROUNDS, NP_POSES, ...BABY_LIBRARY_PATTERNS];
 
 /** Stored in refs.notes when a photo could not be read twice, so the cron stops paying for it. */
 const UNREADABLE = "-";
@@ -1657,7 +1662,7 @@ const UNREADABLE = "-";
 export async function readPendingReferences(env: Env, limit = 4): Promise<number> {
   const rows = await all<{ id: string; skill: string }>(
     env.DB,
-    `SELECT id, skill FROM refs WHERE skill IN (${READ_LIBRARIES.map(() => "?").join(", ")}) AND notes IS NULL ORDER BY created LIMIT ?`,
+    `SELECT id, skill FROM refs WHERE (${READ_LIBRARIES.map(() => "skill LIKE ?").join(" OR ")}) AND notes IS NULL ORDER BY created LIMIT ?`,
     ...READ_LIBRARIES,
     limit,
   );
@@ -1668,7 +1673,7 @@ export async function readPendingReferences(env: Env, limit = 4): Promise<number
   let done = 0;
   await Promise.all(
     rows.map(async (r) => {
-      const notes = await referenceNotes(env, r.id, referenceKind(r.skill)!);
+      const notes = await referenceNotes(env, r.id, referenceKind(r.skill) ?? "baby");
       if (notes) done++;
       // Still nothing after the upload-time attempt and this one: leave it alone from now on.
       else
