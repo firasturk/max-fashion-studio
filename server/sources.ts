@@ -13,7 +13,7 @@ export interface NewSource {
   referenceKey: string | null;
   mime: string;
   size: number;
-  role: "lead" | "supporting";
+  role: "lead" | "part" | "supporting";
   /** This photo's own skill; left out, it runs on the batch's skill. */
   skill?: string | null;
 }

@@ -55,7 +55,7 @@ export default function ModeCards({
 
   function rename(m: ModeInfo) {
     const original = MODES.find((x) => x.id === m.id)!;
-    const title = window.prompt(`Name for approach 0${m.id}:`, m.title);
+    const title = window.prompt(`Name for approach ${m.id.padStart(2, "0")}:`, m.title);
     if (title === null) return;
     const caption = window.prompt("Short caption under the name:", m.caption);
     if (caption === null) return;
@@ -140,7 +140,7 @@ export default function ModeCards({
                   </>
                 )}
               </span>
-              <div className="mode-number">0{m.id}</div>
+              <div className="mode-number">{m.id.padStart(2, "0")}</div>
             </label>
           );
         })}

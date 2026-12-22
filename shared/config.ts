@@ -1,4 +1,4 @@
-export const MODES = ["1", "2", "3", "4", "5", "6", "7", "8", "9"] as const;
+export const MODES = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"] as const;
 export const MARKETS = ["auto", "arab", "european", "mixed"] as const;
 export const INPUT_TYPES = ["model", "mannequin", "flatlay"] as const;
 export const RATIOS = ["2:3", "3:4", "4:5", "1:1"] as const;
@@ -26,6 +26,16 @@ export function isNoPrompt(mode: string): boolean {
 /** Reference-library ids of the No prompt approach. */
 export const NP_BACKGROUNDS = "np-bg";
 export const NP_POSES = "np-pose";
+/** AI Baby: flat lay photos of an outfit, worn by an AI-generated baby (see shared/baby.ts). */
+export const BABY_MODE = "10";
+export function isBaby(mode: string): boolean {
+  return mode === BABY_MODE;
+}
+export const BABY_POSES = ["standing", "seated", "lying"] as const;
+export type BabyPose = (typeof BABY_POSES)[number];
+/** Which selected photos are worn together: one product number, one folder, or all of them. */
+export const BABY_GROUPINGS = ["product", "folder", "all"] as const;
+export type BabyGrouping = (typeof BABY_GROUPINGS)[number];
 /** The person in the upload is replaced by an AI-generated model; only what is worn is kept. */
 export function newModelMode(mode: string): boolean {
   return mode === "8";
@@ -75,6 +85,9 @@ export interface Config {
   twinHair?: string;
   modelDescription: string;
   center: boolean;
+  /** AI Baby: the pose libraries in use, and which photos make one outfit. */
+  babyPoses?: BabyPose[];
+  babyOutfit?: BabyGrouping;
 }
 
 export const FABRIC_CARD = 6;
@@ -132,6 +145,8 @@ export const DEFAULT_CONFIG: Config = {
   colors: "pure white, warm beige, light grey",
   modelDescription: "Adult model, natural proportions, understated fashion styling.",
   center: true,
+  babyPoses: [...BABY_POSES],
+  babyOutfit: "product",
 };
 
 /** Validation that depends on more than one field. Returns an error message or null. */
@@ -143,6 +158,10 @@ export function validateConfig(c: Config): string | null {
   if (c.mode === "8" && c.input !== "model")
     return "Skill campaign (new model) needs a real model photo.";
   if (c.mode === "7" && c.input !== "model") return "Creative direction needs a real model photo.";
+  if (isBaby(c.mode)) {
+    if (c.input !== "flatlay") return "AI Baby needs flat lay photos.";
+    if (c.babyPoses && !c.babyPoses.length) return "AI Baby: choose at least one pose.";
+  }
   return null;
 }
 
@@ -152,8 +171,8 @@ export function usesTwin(c: Pick<Config, "mode" | "twin">): boolean {
 }
 
 /** Whether an uploaded file with this role creates generation tasks under this config. */
-export function createsTasks(_c: Config, role: "lead" | "supporting"): boolean {
-  return role !== "supporting";
+export function createsTasks(_c: Config, role: "lead" | "part" | "supporting"): boolean {
+  return role === "lead";
 }
 
 /** Modes that ship the untouched originals inside the export ZIP. */

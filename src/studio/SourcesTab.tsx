@@ -4,7 +4,8 @@ import { Check, ChevronDown, FolderOpen, Upload, X } from "lucide-react";
 import { filesFromDrop, filesFromInput, type PickedFile } from "@/lib/files";
 import type { SkillInfo, Source } from "@shared/types";
 import Picker from "./Picker";
-import { cardsPerSource, type Config } from "@shared/config";
+import { cardsPerSource, isBaby, type Config } from "@shared/config";
+import { expectedImages, outfitLabel } from "@shared/baby";
 
 export interface Pending {
   file: File;
@@ -128,7 +129,9 @@ export default function SourcesTab({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [clearAll, pending, onRoles]);
-  const expected = leads * cardsPerSource(config);
+  const baby = isBaby(config.mode);
+  const expected = expectedImages(config, pending);
+  const outfits = expected / cardsPerSource(config);
   const folders = new Set(
     pending.map((p) => p.name.split("/").slice(0, -1).join("/")).filter(Boolean),
   );
@@ -235,7 +238,10 @@ export default function SourcesTab({
       {!batchOpen && pending.length > 0 && (
         <div className="selection-bar">
           <span>
-            <strong>{leads}</strong> of {pending.length} photos selected for generation
+            <strong>{leads}</strong> of {pending.length} photos selected
+            {baby
+              ? ` · ${outfits} outfit${outfits === 1 ? "" : "s"}. Untick the photos you do not want to use.`
+              : " for generation"}
           </span>
           <div className="selection-actions">
             <button
@@ -315,7 +321,8 @@ export default function SourcesTab({
                     <strong title={dir}>{dir}</strong>
                     <span>
                       {list.length} photo{list.length === 1 ? "" : "s"} ·{" "}
-                      {list.filter((x) => x.role !== "supporting").length} generated
+                      {list.filter((x) => x.role !== "supporting").length}{" "}
+                      {baby ? "used" : "generated"}
                     </span>
                   </button>
                 </header>
@@ -353,7 +360,13 @@ export default function SourcesTab({
                       <div className="image-info">
                         <strong title={s.name}>{s.name.split("/").pop()}</strong>
                         <span>
-                          {s.role === "supporting" ? "Kept original only" : "Generated"}
+                          {s.role === "supporting"
+                            ? baby
+                              ? "Not used"
+                              : "Kept original only"
+                            : baby
+                              ? "Used for the outfit"
+                              : "Generated"}
                           {canAssignSkill && ` · ${skillTitle(s.skill ?? config.skill)}`}
                         </span>
                       </div>
@@ -425,12 +438,20 @@ export default function SourcesTab({
                             >
                               <X size={14} />
                             </button>
-                            <span className="image-label">{on ? "GENERATE" : "ORIGINAL ONLY"}</span>
+                            <span className="image-label">
+                              {baby ? (on ? "USE" : "NOT USED") : on ? "GENERATE" : "ORIGINAL ONLY"}
+                            </span>
                           </div>
                           <div className="image-info">
                             <strong title={p.name}>{p.name.split("/").pop()}</strong>
                             <span>
-                              {on ? "Selected for generation" : "Kept in export, not generated"}
+                              {baby
+                                ? on
+                                  ? `Product ${outfitLabel(p.name)}`
+                                  : "Not used"
+                                : on
+                                  ? "Selected for generation"
+                                  : "Kept in export, not generated"}
                             </span>
                           </div>
                         </article>

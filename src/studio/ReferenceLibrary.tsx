@@ -28,10 +28,13 @@ const FRAMING_LABEL: Record<string, string> = {
 export default function ReferenceLibrary({
   skill,
   title,
+  hint = "Each image borrows background, pose and lighting from one of them, rotating so results differ; clothes, hats, bags and accessories are never copied.",
   onChanged,
 }: {
   skill: string;
   title: string;
+  /** What the photos are used for, shown under the library. */
+  hint?: string;
   /** Called after photos were added or removed, with the new count. */
   onChanged?: (count: number) => void | Promise<void>;
 }) {
@@ -147,17 +150,12 @@ export default function ReferenceLibrary({
           ))}
         </div>
       ) : (
-        <div className="prompt-tip">
-          No reference photos yet. Add a few: each image borrows background, pose and lighting from
-          one of them (never the clothes or accessories).
-        </div>
+        <div className="prompt-tip">No reference photos yet. Add a few. {hint}</div>
       )}
       {preview && createPortal(<HoverPreview {...preview} />, document.body)}
       {items.length > 0 && (
         <div className="prompt-tip">
-          {items.length} photo{items.length > 1 ? "s" : ""}. Each image borrows background, pose and
-          lighting from one of them, rotating so results differ; clothes, hats, bags and accessories
-          are never copied.
+          {items.length} photo{items.length > 1 ? "s" : ""}. {hint}
         </div>
       )}
     </>

@@ -1,4 +1,5 @@
 import {
+  Baby,
   Camera,
   Layers,
   PaintBucket,
@@ -12,7 +13,7 @@ import {
 } from "lucide-react";
 
 export interface ModeInfo {
-  id: "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9";
+  id: "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10";
   title: string;
   caption: string;
   icon: LucideIcon;
@@ -103,6 +104,16 @@ export const NO_PROMPT_MODE_INFO: ModeInfo = {
     "Fastest approach: no prompt is written. Each image takes one photo from your Backgrounds library and one pose from your Poses library (matched to the upload's framing: full, three-quarter, upper or lower body). The engine keeps the model, face, hair and outfit from your photo, places the model in the background and lights the model by the background's own light.",
 };
 MODES.push(NO_PROMPT_MODE_INFO);
+
+export const BABY_MODE_INFO: ModeInfo = {
+  id: "10",
+  title: "AI Baby",
+  caption: "Flat lay to baby model",
+  icon: Baby,
+  detail:
+    "From flat lay photos without a model: an AI-generated baby, 12 to 18 months, wears the outfit. Select as many photos per outfit as you like. The pose, background and look follow your Standing, Seated and Lying reference libraries. A missing top or bottom is completed with a very basic one.",
+};
+MODES.push(BABY_MODE_INFO);
 
 export const STATUS_LABEL: Record<string, string> = {
   queued: "Queued",

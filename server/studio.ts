@@ -53,6 +53,7 @@ import {
   makeGoogleClient,
   makeOpenAIClient,
   runFramingCheck,
+  referenceKind,
   runReferenceRead,
   directionRules,
   DIRECTION_RULES_SETTING,
@@ -102,10 +103,10 @@ import {
   MODES,
   cardsPerSource,
   createsTasks,
+  isBaby,
   type Config,
   validateConfig,
   NP_POSES,
-  NP_BACKGROUNDS,
   DEFAULT_CONFIG,
 } from "@shared/config";
 import { estimateCost } from "@shared/pricing";
@@ -1025,9 +1026,10 @@ async function addReference(
       console.error("[references] pose check failed", errorMessage(e));
     }
   }
-  if (skill === NP_POSES || skill === NP_BACKGROUNDS) {
+  const kind = referenceKind(skill);
+  if (kind) {
     try {
-      notes = (await runReferenceRead(env, image, skill === NP_POSES ? "pose" : "scene")) || null;
+      notes = (await runReferenceRead(env, image, kind)) || null;
     } catch (e) {
       console.error("[references] read failed", errorMessage(e));
     }
@@ -1680,6 +1682,8 @@ studioRoutes.post("/batch/config", async (c) => {
     throw new StudioError("Pause the batch before editing its settings.", 409);
   const previous = JSON.parse(b.config) as Config;
   const config = { ...parsed.data.config, mode: previous.mode };
+  // The photos were sorted into outfits when they were uploaded.
+  if (isBaby(config.mode)) config.babyOutfit = previous.babyOutfit;
   if (!config.model) config.model = await resolveEngineModel(c.env);
   if (config.model && !/^[\w./-]+$/.test(config.model))
     throw new StudioError("Invalid model slug.");
@@ -1702,7 +1706,7 @@ studioRoutes.post("/batch/config", async (c) => {
     b.id,
   );
   for (const src of sources) {
-    if (!createsTasks(config, src.role as "lead" | "supporting")) continue;
+    if (!createsTasks(config, src.role as "lead" | "part" | "supporting")) continue;
     const tasks = await all<{ id: string; card: number; status: string; output: string | null }>(
       c.env.DB,
       "SELECT id, card, status, output FROM tasks WHERE batch = ? AND source = ? ORDER BY card",
@@ -1840,7 +1844,9 @@ studioRoutes.post("/upload", async (c) => {
   if (duplicate)
     throw new StudioError(`Duplicate upload: ${stemOf(name)} is already in this batch.`, 409);
 
-  const role = form.get("role") === "supporting" ? "supporting" : "lead";
+  const sent = form.get("role");
+  const role =
+    sent === "supporting" ? "supporting" : sent === "part" && isBaby(config.mode) ? "part" : "lead";
   const id = uuid();
   const key = `${user.id}/${b.id}/source/${id}`;
   await c.env.BUCKET.put(key, f.stream(), { httpMetadata: { contentType: f.type } });

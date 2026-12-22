@@ -16,6 +16,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { BABY_POSE_LABEL, type OutfitRead } from "@shared/baby";
+import type { BabyPose } from "@shared/config";
 import type { QA, Source, Task } from "@shared/types";
 import Zoomable from "./Zoomable";
 import CompareSlider from "./CompareSlider";
@@ -78,13 +80,23 @@ interface StoredPlan {
   poseNotes?: string;
 }
 
+/** AI Baby: the pose library used and what was read from the photos. */
+interface StoredBabyPlan {
+  baby: true;
+  pose: BabyPose;
+  outfit?: OutfitRead | null;
+  notes?: string;
+}
+
 /** The task's stored brief: a skill brief, a No prompt plan, or nothing when absent or unreadable. */
-function parseBrief(raw: string | null | undefined): StoredBrief | StoredPlan | null {
+function parseBrief(
+  raw: string | null | undefined,
+): StoredBrief | StoredPlan | StoredBabyPlan | null {
   if (!raw) return null;
   try {
     const d = JSON.parse(raw) as unknown;
     if (!d || typeof d !== "object") return null;
-    return d as StoredBrief | StoredPlan;
+    return d as StoredBrief | StoredPlan | StoredBabyPlan;
   } catch {
     return null;
   }
@@ -129,9 +141,10 @@ export default function ReviewDialog({
   // The stored brief is a written skill brief in the skill approaches, or the No prompt plan
   // (background, pose, framing). Anything unreadable is simply not shown.
   const stored = parseBrief(task?.brief);
-  const brief = stored && !("np" in stored) ? stored : null;
+  const brief = stored && !("np" in stored) && !("baby" in stored) ? stored : null;
   const plan = stored && "np" in stored ? stored : null;
-  const fabric = task?.card === 6;
+  const babyPlan = stored && "baby" in stored ? stored : null;
+  const fabric = task?.card === 6 && !babyPlan;
   const inFlight = !!task && (task.status === "processing" || task.status === "queued");
 
   // Keyboard: R revise, arrows navigate, 1/2/3 switch views. Ignored while typing.
@@ -274,6 +287,20 @@ export default function ReviewDialog({
                 </span>
                 {plan.scene && <span>Scene: {plan.scene}</span>}
                 {plan.poseNotes && <span>Pose: {plan.poseNotes}</span>}
+              </div>
+            )}
+            {babyPlan && (
+              <div className="brief-box">
+                <strong>AI Baby plan</strong>
+                <span>
+                  Pose: {BABY_POSE_LABEL[babyPlan.pose]}
+                  {babyPlan.outfit?.covers === "top" ? " · basic bottom added" : ""}
+                  {babyPlan.outfit?.covers === "bottom" ? " · basic top added" : ""}
+                </span>
+                {!!babyPlan.outfit?.garments.length && (
+                  <span>Garments: {babyPlan.outfit.garments.join("; ")}</span>
+                )}
+                {babyPlan.notes && <span>Reference: {babyPlan.notes}</span>}
               </div>
             )}
             {brief && (

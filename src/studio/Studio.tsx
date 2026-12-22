@@ -34,12 +34,12 @@ import { buildZips, convertImage, saveBlob, saveZips, type ZipEntry, fitImage } 
 import { setTrackContext, track } from "@/lib/track";
 import {
   DEFAULT_PROMPT,
-  cardsPerSource,
   exportsOriginals,
   type Config,
   isSkillCampaign,
   usesProductSets,
   usesBuilder,
+  isBaby,
 } from "@shared/config";
 import { estimateCost, formatUsd } from "@shared/pricing";
 import {
@@ -58,11 +58,13 @@ import type {
   MoodBoardInfo,
   Preset,
   SkillInfo,
+  Source,
   StateResponse,
   Task,
   User,
 } from "@shared/types";
 const AdminView = lazyScreen(() => import("./AdminView"));
+import { babySourceName, expectedImages, outfitKey, outfitRoles } from "@shared/baby";
 import type { PickedFile } from "@/lib/files";
 const PipelinePage = lazyScreen(() => import("./PipelinePage"));
 const SkillsPage = lazyScreen(() => import("./SkillsPage"));
@@ -356,8 +358,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
     (t) => !!t.output && (t.status === "ready" || t.status === "approved" || t.status === "review"),
   );
   const effectiveConfig: Config = { ...viewConfig, model: viewConfig.model || engine.model };
-  const pendingLeads = pending.filter((p) => p.role === "lead").length;
-  const pendingCost = estimateCost(effectiveConfig, pendingLeads * cardsPerSource(effectiveConfig));
+  const pendingCost = estimateCost(effectiveConfig, expectedImages(effectiveConfig, pending));
   const toRun = tasks.filter((t) => t.status === "queued" || t.status === "failed");
   const spentSoFar = tasks.reduce((n, t) => n + (t.cost || 0), 0);
   const queueCost = estimateCost(
@@ -486,6 +487,18 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
               config: effectiveConfig,
             })
           ).id;
+      // AI Baby: the selected photos are sorted into outfits; each outfit has one leading photo. On a
+      // retry, an outfit whose leading photo is already saved only receives its missing parts.
+      const babyRoles = isBaby(effectiveConfig.mode)
+        ? outfitRoles(
+            pending.map((p) => ({ name: p.name, selected: p.role === "lead" })),
+            effectiveConfig.babyOutfit,
+            (batch ? sources : [])
+              .filter((s) => s.role === "lead")
+              .map((s) => outfitKey(s.name, effectiveConfig.babyOutfit)),
+          )
+        : null;
+      const roleOf = new Map(pending.map((p, i) => [p, babyRoles?.[i] ?? p.role]));
       let uploaded = 0;
       const remaining: Pending[] = [];
       const queue = [...pending];
@@ -498,7 +511,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
           const form = new FormData();
           form.append("file", p.file);
           form.append("name", p.name);
-          form.append("role", p.role);
+          form.append("role", roleOf.get(p) ?? p.role);
           try {
             form.append("reference", await makeReference(p.file), "reference.jpg");
             await postForm(`/api/studio/upload?batch=${id}`, form);
@@ -643,7 +656,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
           : await convertImage(blob, format, viewConfig.outputQuality || 90);
         ext = format;
       }
-      const name = outputName(src.name, outputNumbers().get(t) ?? 1, ext);
+      const name = outputName(resultSource(src.name), outputNumbers().get(t) ?? 1, ext);
       saveBlob(blob, name.split("/").pop() ?? name);
     } catch (e) {
       toast.error((e as Error).message);
@@ -678,12 +691,23 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
     }
   }
 
+  /** The name a photo's results are numbered under: AI Baby always uses the bare product number. */
+  const resultSource = (name: string) => (isBaby(viewConfig.mode) ? babySourceName(name) : name);
+
+  /** AI Baby: every photo of the outfit a leading photo stands for. */
+  function outfitOf(lead: Source): Source[] {
+    const key = outfitKey(lead.name, viewConfig.babyOutfit);
+    return sources.filter(
+      (s) => s.role !== "supporting" && outfitKey(s.name, viewConfig.babyOutfit) === key,
+    );
+  }
+
   /** Every generated image's number within its product, over the whole batch, so names are stable. */
   function outputNumbers(): Map<Task, number> {
     const byId = new Map(sources.map((x) => [x.id, x]));
     return numberOutputs(
       ready,
-      (t) => byId.get(t.source)?.name ?? "",
+      (t) => resultSource(byId.get(t.source)?.name ?? ""),
       (t) => t.card,
     );
   }
@@ -701,7 +725,11 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
           ? { format, quality: viewConfig.outputQuality || 90, fit }
           : undefined;
       return {
-        name: outputName(byId.get(t.source)!.name, numbers.get(t) ?? 1, convert?.format ?? srcExt),
+        name: outputName(
+          resultSource(byId.get(t.source)!.name),
+          numbers.get(t) ?? 1,
+          convert?.format ?? srcExt,
+        ),
         url: outputUrl(t),
         convert,
       };
@@ -723,7 +751,11 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
       const folder = (byId.get(t.source)?.name ?? "").split("/").slice(0, -1).pop() || key;
       const entries = zipEntriesFor(members);
       // The set's originals go in beside the AI images, in the same folder.
-      const originals = sources.filter((s) => productKey(s.name) === key);
+      const lead = byId.get(t.source);
+      const originals =
+        isBaby(viewConfig.mode) && lead
+          ? outfitOf(lead)
+          : sources.filter((s) => productKey(s.name) === key);
       for (const s of originals) entries.push({ name: s.name, url: sourceUrl(s.id, "original") });
       await saveZips(await buildZips(entries), `${safeArchiveName(folder)}-AI`);
       toast.success(`${members.length + originals.length} files of ${key} downloaded.`);
@@ -749,6 +781,10 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
       if (originalsIncluded) {
         // Only the originals of the images being exported: a selection never ships extra folders.
         const wanted = new Set(chosen.map((t) => t.source));
+        if (isBaby(viewConfig.mode))
+          for (const s of sources)
+            if (s.role === "lead" && wanted.has(s.id))
+              for (const part of outfitOf(s)) wanted.add(part.id);
         for (const s of sources)
           if (wanted.has(s.id)) entries.push({ name: s.name, url: sourceUrl(s.id, "original") });
       }
@@ -1064,7 +1100,12 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
                 setConfig((c) => ({
                   ...c,
                   mode,
-                  input: mode === "1" || mode === "6" ? c.input : "model",
+                  input: isBaby(mode)
+                    ? "flatlay"
+                    : mode === "1" || mode === "6"
+                      ? c.input
+                      : "model",
+                  ratio: isBaby(mode) ? "1:1" : c.ratio,
                   // Zaid creative direction opens on Zaid's own mood board; the campaigns never use it.
                   skill: mode === "7" ? "zaid" : c.skill === "zaid" ? "editorial" : c.skill,
                   // The skill prompt builder writes its own scene text; the default prompt would only confuse it.
@@ -1074,7 +1115,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
                       : ""
                     : mode === "7"
                       ? zaidDirection
-                      : mode === "9"
+                      : mode === "9" || isBaby(mode)
                         ? ""
                         : usesBuilder(c.mode) || !c.prompt
                           ? DEFAULT_PROMPT

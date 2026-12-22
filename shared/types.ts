@@ -49,7 +49,8 @@ export interface Source {
   name: string;
   mime: string;
   size: number;
-  role: "lead" | "supporting";
+  /** part: another photo of the outfit a lead photo stands for (AI Baby). */
+  role: "lead" | "part" | "supporting";
   created: number;
   /** Skill this photo runs with inside a Zaid creative direction batch; null = the batch's skill. */
   skill?: string | null;
