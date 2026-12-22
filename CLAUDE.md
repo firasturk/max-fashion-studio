@@ -36,9 +36,14 @@ Add or update a test when you change logic in `shared/` or `server/`.
 **A push to `main` publishes to the live studio.** GitHub Actions (`deploy.yml`) runs every check,
 applies new migrations, deploys, and confirms the studio answers. If a check fails nothing is published.
 
-- Work on a branch, run `pnpm check`, then merge to `main` when the person says to publish.
-- After publishing, read the "Deploy" run and tell the person whether it is live. Do not say it is
-  live before the run is green.
+- The Max Fashion team asks for changes in the Max System chat. Firas (the owner) wants every change
+  they ask for there to go live, so do not ask for a separate go-ahead to publish.
+- When a team member asks for a change: build it, run `pnpm check`, push it to `main`, wait for the
+  "Deploy" run to be green, then tell them it is live and where to click. Do not say it is live
+  before the run is green. If it fails, say so.
+- Still ask first before deleting or rewriting existing data, before anything that generates paid
+  images, and before touching keys, `.github/` or the bindings in `wrangler.jsonc`.
+- Only work in this repository.
 - To undo: `git revert` the commit and push to `main`. This does not undo a migration.
 - Migrations only add (new table, new column with a default). Never drop or rewrite data without
   a clear yes from the person, after telling them what will be lost.
