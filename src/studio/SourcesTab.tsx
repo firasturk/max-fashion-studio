@@ -4,7 +4,14 @@ import { Check, ChevronDown, FolderOpen, Upload, X } from "lucide-react";
 import { filesFromDrop, filesFromInput, type PickedFile } from "@/lib/files";
 import type { SkillInfo, Source } from "@shared/types";
 import Picker from "./Picker";
-import { cardsPerSource, type Config } from "@shared/config";
+import { isBaby, type BabyGender, type Config } from "@shared/config";
+import {
+  expectedImages,
+  outfitKey,
+  outfitLabel,
+  placePicked,
+  type OutfitPlace,
+} from "@shared/baby";
 
 export interface Pending {
   file: File;
@@ -12,6 +19,20 @@ export interface Pending {
   name: string;
   url: string;
   role: "lead" | "supporting";
+  /** AI Baby: which baby of the product wears it (1 when not set). */
+  baby?: number;
+  /** AI Baby: the studio is still looking at this photo. */
+  sorting?: boolean;
+  /** Changed by hand: automatic sorting leaves it alone. */
+  touched?: boolean;
+  /** Role and baby this photo is uploaded with, kept for a retry. */
+  placed?: OutfitPlace;
+  /** AI Baby: the baby number the studio suggested, to go back to. */
+  sortedBaby?: number;
+  /** AI Baby: name of the photo that already shows an identical item. */
+  sameAs?: string;
+  /** AI Baby: the product is a pack or a set. */
+  pack?: boolean;
 }
 
 export default function SourcesTab({
@@ -26,6 +47,10 @@ export default function SourcesTab({
   onRemove,
   onRole,
   onRoles,
+  onBaby,
+  onPack,
+  genders = {},
+  onGender,
   onBatchName,
   skills = [],
   moodBoardHidden = false,
@@ -44,6 +69,14 @@ export default function SourcesTab({
   onRemove: (url: string) => void;
   onRole: (url: string, role: "lead" | "supporting") => void;
   onRoles: (urls: string[], role: "lead" | "supporting") => void;
+  /** AI Baby: choose which baby wears a photo. */
+  onBaby?: (url: string, baby: number) => void;
+  /** AI Baby: a product is a pack or set, or a normal product. */
+  onPack?: (key: string, pack: boolean) => void;
+  /** AI Baby: products with their own boy or girl choice, by outfit key. */
+  genders?: Record<string, BabyGender>;
+  /** Null follows the batch again. */
+  onGender?: (key: string, gender: BabyGender | null) => void;
   /** Skills offered per photo in a saved Zaid creative direction batch. */
   skills?: SkillInfo[];
   /** The Mood board entry is hidden: it is not offered for assignment. */
@@ -128,7 +161,90 @@ export default function SourcesTab({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [clearAll, pending, onRoles]);
-  const expected = leads * cardsPerSource(config);
+  const baby = isBaby(config.mode);
+  const expected = expectedImages(config, pending);
+  // AI Baby: the baby of every photo, and the products that have more than one (packs and sets).
+  const places = baby ? placePicked(pending, config.babyOutfit) : [];
+  const babies = places.filter((p) => p.role === "lead").length;
+  const sorting = baby && pending.some((p) => p.sorting);
+  const placeOf = new Map(places.map((p, i) => [pending[i].url, p]));
+  /** Packs and sets, also with one baby: their results are named _1_1, _1_2... */
+  const packs = new Set(
+    pending
+      .filter((p, i) => baby && (p.pack || places[i].baby))
+      .map((p) => outfitKey(p.name, config.babyOutfit)),
+  );
+  const sameProduct = (p: Pending) =>
+    pending.filter(
+      (x) =>
+        x.role === "lead" &&
+        outfitKey(x.name, config.babyOutfit) === outfitKey(p.name, config.babyOutfit),
+    );
+  /** The photo a product's results are named after: the first one of baby 1. */
+  const firstOf = (p: Pending) =>
+    sameProduct(p).find((x) => {
+      const at = placeOf.get(x.url);
+      return at?.role === "lead" && (at.baby ?? 1) === 1;
+    })?.name ?? p.name;
+  /** The stored numbers of the babies in use; people see them as Baby 1, 2, 3 without gaps. */
+  const babyNumbers = (p: Pending) =>
+    [...new Set(sameProduct(p).map((x) => x.baby ?? 1))].sort((a, b) => a - b);
+  /** The number of a new baby: free in the whole product, unticked photos included. */
+  const newBaby = (p: Pending) => {
+    const key = outfitKey(p.name, config.babyOutfit);
+    const all = pending.filter((x) => outfitKey(x.name, config.babyOutfit) === key);
+    return Math.max(...all.map((x) => x.baby ?? 1)) + 1;
+  };
+  /** The shot part of a file name: `170534307_01.jpg` is 01. */
+  const shotLabel = (name: string) =>
+    (name.split("/").pop() ?? name)
+      .replace(/\.[^.]+$/, "")
+      .replace(new RegExp(`^${outfitLabel(name)}[\\s_-]+(?=.)`), "");
+  const NOTHING = "Nothing selected: tick at least one photo";
+  /** "3 babies · 9 identical", for the products of one folder. */
+  function productNote(list: Pending[]): string {
+    if (list.some((p) => p.sorting)) return "Sorting the photos…";
+    const count = list.filter((p) => placeOf.get(p.url)?.role === "lead").length;
+    if (!count) return NOTHING;
+    const spare = list.filter((p) => p.sameAs && p.role !== "lead").length;
+    const total = `${count} ${count === 1 ? "baby" : "babies"}`;
+    return spare ? `${total} · ${spare} identical` : total;
+  }
+  const packPick = (key: string, label: string) => (
+    <label className="baby-pick">
+      <select
+        aria-label={`Kind of product ${label}`}
+        value={packs.has(key) ? "pack" : "normal"}
+        disabled={uploading}
+        onChange={(e) => onPack?.(key, e.target.value === "pack")}
+      >
+        <option value="normal">Normal product</option>
+        <option value="pack">Pack or set</option>
+      </select>
+    </label>
+  );
+  const productsOf = (list: Pending[]) => [
+    ...new Set(list.map((p) => outfitKey(p.name, config.babyOutfit))),
+  ];
+  const genderWord = (g: BabyGender | undefined) =>
+    g === "boy" ? "Boy" : g === "girl" ? "Girl" : "Auto";
+  /** Boy or girl for one product: beside the folder name, or on its first photo in a mixed folder. */
+  const genderPick = (key: string, label: string) => (
+    <label className="baby-pick">
+      Boy or girl
+      <select
+        aria-label={`Boy or girl for ${label}`}
+        value={genders[key] ?? ""}
+        disabled={uploading}
+        onChange={(e) => onGender?.(key, (e.target.value || null) as BabyGender | null)}
+      >
+        <option value="">Same as batch ({genderWord(config.babyGender)})</option>
+        <option value="auto">Auto</option>
+        <option value="boy">Boy</option>
+        <option value="girl">Girl</option>
+      </select>
+    </label>
+  );
   const folders = new Set(
     pending.map((p) => p.name.split("/").slice(0, -1).join("/")).filter(Boolean),
   );
@@ -235,12 +351,17 @@ export default function SourcesTab({
       {!batchOpen && pending.length > 0 && (
         <div className="selection-bar">
           <span>
-            <strong>{leads}</strong> of {pending.length} photos selected for generation
+            <strong>{leads}</strong> of {pending.length} photos selected
+            {baby
+              ? sorting
+                ? " · sorting the photos into babies…"
+                : ` · ${babies} ${babies === 1 ? "baby" : "babies"}. Check the ticks and the baby numbers before saving.`
+              : " for generation"}
           </span>
           <div className="selection-actions">
             <button
               className="text-button"
-              disabled={uploading || leads === pending.length}
+              disabled={uploading || sorting || leads === pending.length}
               onClick={() =>
                 onRoles(
                   pending.map((p) => p.url),
@@ -252,7 +373,7 @@ export default function SourcesTab({
             </button>
             <button
               className="text-button"
-              disabled={uploading || leads === 0}
+              disabled={uploading || sorting || leads === 0}
               onClick={() =>
                 onRoles(
                   pending.map((p) => p.url),
@@ -315,7 +436,8 @@ export default function SourcesTab({
                     <strong title={dir}>{dir}</strong>
                     <span>
                       {list.length} photo{list.length === 1 ? "" : "s"} ·{" "}
-                      {list.filter((x) => x.role !== "supporting").length} generated
+                      {list.filter((x) => x.role !== "supporting").length}{" "}
+                      {baby ? "used" : "generated"}
                     </span>
                   </button>
                 </header>
@@ -353,7 +475,18 @@ export default function SourcesTab({
                       <div className="image-info">
                         <strong title={s.name}>{s.name.split("/").pop()}</strong>
                         <span>
-                          {s.role === "supporting" ? "Kept original only" : "Generated"}
+                          {s.role === "supporting"
+                            ? baby
+                              ? "Not used"
+                              : "Kept original only"
+                            : baby
+                              ? s.baby
+                                ? `Worn by baby ${s.baby}`
+                                : "Used for the outfit"
+                              : "Generated"}
+                          {baby && s.role !== "supporting" && s.gender
+                            ? ` · ${genderWord(s.gender)}`
+                            : ""}
                           {canAssignSkill && ` · ${skillTitle(s.skill ?? config.skill)}`}
                         </span>
                       </div>
@@ -367,6 +500,7 @@ export default function SourcesTab({
             const urls = list.map((p) => p.url);
             const picked = list.filter((p) => p.role === "lead").length;
             const open = !collapsed.has(dir);
+            const products = baby ? productsOf(list) : [];
             return (
               <section className="folder-group" key={dir}>
                 <header className="folder-head">
@@ -377,18 +511,29 @@ export default function SourcesTab({
                     <span>
                       {picked} of {list.length} selected
                     </span>
+                    {baby && productNote(list) && (
+                      <span className={`baby-note ${productNote(list) === NOTHING ? "none" : ""}`}>
+                        {productNote(list)}
+                      </span>
+                    )}
                   </button>
+                  {products.length === 1 && !list.some((p) => p.sorting) && (
+                    <div className="baby-picks">
+                      {packPick(products[0], dir)}
+                      {genderPick(products[0], dir)}
+                    </div>
+                  )}
                   <div className="selection-actions">
                     <button
                       className="text-button"
-                      disabled={uploading || picked === list.length}
+                      disabled={uploading || picked === list.length || list.some((p) => p.sorting)}
                       onClick={() => onRoles(urls, "lead")}
                     >
                       All
                     </button>
                     <button
                       className="text-button"
-                      disabled={uploading || picked === 0}
+                      disabled={uploading || picked === 0 || list.some((p) => p.sorting)}
                       onClick={() => onRoles(urls, "supporting")}
                     >
                       None
@@ -410,7 +555,8 @@ export default function SourcesTab({
                               <input
                                 type="checkbox"
                                 checked={on}
-                                disabled={uploading}
+                                // A click while the photos are being sorted would undo the choice.
+                                disabled={uploading || p.sorting}
                                 onChange={(e) =>
                                   onRole(p.url, e.target.checked ? "lead" : "supporting")
                                 }
@@ -420,18 +566,66 @@ export default function SourcesTab({
                             <button
                               className="remove-image"
                               aria-label={`Remove ${p.name}`}
-                              disabled={uploading}
+                              disabled={uploading || p.sorting}
                               onClick={() => onRemove(p.url)}
                             >
                               <X size={14} />
                             </button>
-                            <span className="image-label">{on ? "GENERATE" : "ORIGINAL ONLY"}</span>
+                            <span className="image-label">
+                              {baby ? (on ? "USE" : "NOT USED") : on ? "GENERATE" : "ORIGINAL ONLY"}
+                            </span>
                           </div>
                           <div className="image-info">
                             <strong title={p.name}>{p.name.split("/").pop()}</strong>
                             <span>
-                              {on ? "Selected for generation" : "Kept in export, not generated"}
+                              {baby
+                                ? p.sorting
+                                  ? "Looking at this photo…"
+                                  : on
+                                    ? `Result ${outfitLabel(firstOf(p))}_${placeOf.get(p.url)?.baby ? `1_${placeOf.get(p.url)?.baby}` : "0_1"}`
+                                    : p.sameAs
+                                      ? `Same as ${shotLabel(p.sameAs)}`
+                                      : "Not used"
+                                : on
+                                  ? "Selected for generation"
+                                  : "Kept in export, not generated"}
                             </span>
+                            {baby && on && !p.sorting && (
+                              <label className="baby-pick">
+                                Worn by
+                                <select
+                                  aria-label={`Baby wearing ${p.name.split("/").pop()}`}
+                                  value={babyNumbers(p).indexOf(p.baby ?? 1) + 1}
+                                  disabled={uploading}
+                                  onChange={(e) =>
+                                    onBaby?.(
+                                      p.url,
+                                      babyNumbers(p)[Number(e.target.value) - 1] ?? newBaby(p),
+                                    )
+                                  }
+                                >
+                                  {[...babyNumbers(p), 0]
+                                    .map((_, i) => i + 1)
+                                    .map((n) => (
+                                      <option key={n} value={n}>
+                                        Baby {n}
+                                      </option>
+                                    ))}
+                                </select>
+                              </label>
+                            )}
+                            {products.length > 1 && on && !p.sorting && firstOf(p) === p.name && (
+                              <>
+                                {packPick(
+                                  outfitKey(p.name, config.babyOutfit),
+                                  outfitLabel(p.name),
+                                )}
+                                {genderPick(
+                                  outfitKey(p.name, config.babyOutfit),
+                                  outfitLabel(p.name),
+                                )}
+                              </>
+                            )}
                           </div>
                         </article>
                       );

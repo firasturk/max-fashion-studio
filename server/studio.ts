@@ -53,6 +53,8 @@ import {
   makeGoogleClient,
   makeOpenAIClient,
   runFramingCheck,
+  askVision,
+  referenceKind,
   runReferenceRead,
   directionRules,
   DIRECTION_RULES_SETTING,
@@ -99,13 +101,13 @@ import {
   heroStamp,
 } from "./settings";
 import {
+  BABY_GENDERS,
   MODES,
-  cardsPerSource,
   createsTasks,
+  isBaby,
   type Config,
   validateConfig,
   NP_POSES,
-  NP_BACKGROUNDS,
   DEFAULT_CONFIG,
 } from "@shared/config";
 import { estimateCost } from "@shared/pricing";
@@ -113,6 +115,15 @@ import { configSchema } from "@shared/config-schema";
 import { buildPrompt } from "@shared/prompts";
 import { stemOf, stemKey, isValidSourceName, relativeUploadName } from "@shared/naming";
 import { insertSource } from "./sources";
+import {
+  MAX_SORT_PHOTOS,
+  SORT_INSTRUCTION,
+  SORT_SCHEMA,
+  cardsForSource,
+  parsePhotoSort,
+  isBabyLibrary,
+} from "@shared/baby";
+import { createCollection, deleteCollection, listCollections, renameCollection } from "./baby";
 import { syncTracker, trackerView } from "./tracker";
 import {
   approveFolder,
@@ -170,7 +181,7 @@ async function batchPayload(env: Env, b: BatchRow) {
   const [sources, tasks] = await Promise.all([
     all<Source>(
       env.DB,
-      "SELECT id, name, mime, size, role, created, skill FROM sources WHERE batch = ? ORDER BY name",
+      "SELECT id, name, mime, size, role, created, skill, baby, gender FROM sources WHERE batch = ? ORDER BY name",
       b.id,
     ),
     all<Task>(
@@ -990,9 +1001,10 @@ studioRoutes.get("/references", async (c) => {
     name: string | null;
     created: number;
     framing: string | null;
+    gender: string | null;
   }>(
     c.env.DB,
-    "SELECT id, name, created, framing FROM refs WHERE skill = ? ORDER BY created",
+    "SELECT id, name, created, framing, gender FROM refs WHERE skill = ? ORDER BY created",
     skill,
   );
   return c.json({ references: items });
@@ -1025,9 +1037,10 @@ async function addReference(
       console.error("[references] pose check failed", errorMessage(e));
     }
   }
-  if (skill === NP_POSES || skill === NP_BACKGROUNDS) {
+  const kind = referenceKind(skill);
+  if (kind) {
     try {
-      notes = (await runReferenceRead(env, image, skill === NP_POSES ? "pose" : "scene")) || null;
+      notes = (await runReferenceRead(env, image, kind)) || null;
     } catch (e) {
       console.error("[references] read failed", errorMessage(e));
     }
@@ -1106,6 +1119,21 @@ studioRoutes.post("/references", async (c) => {
   return c.json({ ok: true, added });
 });
 
+/** AI Baby: a reference photo is for boys, for girls or for both. */
+studioRoutes.put("/references/:id/gender", async (c) => {
+  const { gender } = await body(c, z.object({ gender: z.enum(["boy", "girl", "both"]) }));
+  const id = c.req.param("id");
+  const row = await first<{ skill: string }>(c.env.DB, "SELECT skill FROM refs WHERE id = ?", id);
+  if (!row || !isBabyLibrary(row.skill)) throw new StudioError("Reference not found.", 404);
+  await run(
+    c.env.DB,
+    "UPDATE refs SET gender = ? WHERE id = ?",
+    gender === "both" ? null : gender,
+    id,
+  );
+  return c.json({ ok: true });
+});
+
 studioRoutes.delete("/references/:id", async (c) => {
   const id = c.req.param("id");
   const row = await first<{ key: string }>(c.env.DB, "SELECT key FROM refs WHERE id = ?", id);
@@ -1128,6 +1156,40 @@ studioRoutes.get("/references/:id/file", async (c) => {
     },
   });
 });
+
+/** AI Baby: which photos of one product to use, and which baby wears each of them. */
+studioRoutes.post("/baby-sort", async (c) => {
+  const files = (await c.req.formData()).getAll("file");
+  if (files.length < 2 || files.length > MAX_SORT_PHOTOS)
+    throw new StudioError("Send between 2 and 30 photos of one product.");
+  const photos = [];
+  for (const raw of files) {
+    const f = checkImage(raw, MAX_REFERENCE, "Photo");
+    photos.push({ bytes: await f.arrayBuffer(), mime: f.type });
+  }
+  const answer = await askVision(c.env, SORT_INSTRUCTION, photos, SORT_SCHEMA);
+  return c.json({ sort: parsePhotoSort(answer, photos.length) });
+});
+
+/* AI Baby: special collections of reference photos. */
+const collectionName = z.object({ name: z.string().trim().min(1).max(60) });
+
+studioRoutes.get("/baby-collections", async (c) =>
+  c.json({ collections: await listCollections(c.env) }),
+);
+
+studioRoutes.post("/baby-collections", async (c) =>
+  c.json(await createCollection(c.env, (await body(c, collectionName)).name)),
+);
+
+studioRoutes.put("/baby-collections/:id", async (c) => {
+  const { name } = await body(c, collectionName);
+  return c.json({ collections: await renameCollection(c.env, c.req.param("id"), name) });
+});
+
+studioRoutes.delete("/baby-collections/:id", async (c) =>
+  c.json({ collections: await deleteCollection(c.env, c.req.param("id")) }),
+);
 
 /** Looping hero video for the studio page (admin-uploaded, stored in R2). Supports byte ranges. */
 studioRoutes.get("/hero", async (c) => {
@@ -1680,6 +1742,8 @@ studioRoutes.post("/batch/config", async (c) => {
     throw new StudioError("Pause the batch before editing its settings.", 409);
   const previous = JSON.parse(b.config) as Config;
   const config = { ...parsed.data.config, mode: previous.mode };
+  // The photos were sorted into outfits when they were uploaded.
+  if (isBaby(config.mode)) config.babyOutfit = previous.babyOutfit;
   if (!config.model) config.model = await resolveEngineModel(c.env);
   if (config.model && !/^[\w./-]+$/.test(config.model))
     throw new StudioError("Invalid model slug.");
@@ -1695,14 +1759,14 @@ studioRoutes.post("/batch/config", async (c) => {
       b.id,
     ),
   ];
-  const wanted = cardsPerSource(config);
-  const sources = await all<{ id: string; role: string }>(
+  const sources = await all<{ id: string; role: string; baby: number | null }>(
     c.env.DB,
-    "SELECT id, role FROM sources WHERE batch = ?",
+    "SELECT id, role, baby FROM sources WHERE batch = ?",
     b.id,
   );
   for (const src of sources) {
-    if (!createsTasks(config, src.role as "lead" | "supporting")) continue;
+    if (!createsTasks(config, src.role as "lead" | "part" | "supporting")) continue;
+    const wanted = cardsForSource(config, src.baby);
     const tasks = await all<{ id: string; card: number; status: string; output: string | null }>(
       c.env.DB,
       "SELECT id, card, status, output FROM tasks WHERE batch = ? AND source = ? ORDER BY card",
@@ -1840,7 +1904,11 @@ studioRoutes.post("/upload", async (c) => {
   if (duplicate)
     throw new StudioError(`Duplicate upload: ${stemOf(name)} is already in this batch.`, 409);
 
-  const role = form.get("role") === "supporting" ? "supporting" : "lead";
+  const sent = form.get("role");
+  const role =
+    sent === "supporting" ? "supporting" : sent === "part" && isBaby(config.mode) ? "part" : "lead";
+  const baby = isBaby(config.mode) ? Number(form.get("baby")) : 0;
+  const gender = isBaby(config.mode) ? BABY_GENDERS.find((g) => g === form.get("gender")) : null;
   const id = uuid();
   const key = `${user.id}/${b.id}/source/${id}`;
   await c.env.BUCKET.put(key, f.stream(), { httpMetadata: { contentType: f.type } });
@@ -1867,6 +1935,8 @@ studioRoutes.post("/upload", async (c) => {
       mime: f.type,
       size: f.size,
       role,
+      baby: Number.isInteger(baby) && baby > 0 && baby < 100 ? baby : null,
+      gender: gender ?? null,
     });
   } catch (e) {
     await c.env.BUCKET.delete([key, ...(referenceKey ? [referenceKey] : [])]);

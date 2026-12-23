@@ -42,7 +42,6 @@ import {
   planRun,
   type EditorialBrief,
   type EditorialRequest,
-  askVisionGoogle,
   askVisionOpenAI,
   FRAMING_CHECK_INSTRUCTION,
   FRAMING_SCHEMA,
@@ -66,7 +65,10 @@ import {
 import {
   FABRIC_CARD,
   backdropColors,
+  isBaby,
   isNoPrompt,
+  type BabyGender,
+  type BabyPose,
   NP_BACKGROUNDS,
   NP_POSES,
   usesTwin,
@@ -86,6 +88,7 @@ import {
 } from "./settings";
 import { GoogleImageClient, isGoogleModel } from "./google";
 import { VertexImageClient } from "./vertex";
+import { RUNNER_LOCATIONS, visionGoogle } from "./vision";
 import { FAL_MODELS, FalClient, decodeFalHandle, encodeFalHandle, isFalModel } from "./fal";
 import { signObjectUrl } from "./signed";
 import { twinFor } from "./twin";
@@ -96,6 +99,26 @@ import {
   sanitizeChildPrompt,
   sanitizePrompt,
 } from "@shared/safety";
+import {
+  BABY_LIBRARY_PATTERNS,
+  BABY_REFERENCE_INSTRUCTION,
+  BABY_REFERENCE_SCHEMA,
+  OUTFIT_READ_INSTRUCTION,
+  OUTFIT_SCHEMA,
+  babyLibrary,
+  babyPoseFor,
+  packReference,
+  readGender,
+  refsForGender,
+  chosenGender,
+  babyPoses,
+  buildBabyPrompt,
+  isBabyLibrary,
+  outfitKey,
+  parseBabyReference,
+  parseOutfitRead,
+  type OutfitRead,
+} from "@shared/baby";
 import { productKey, shotNumber } from "@shared/naming";
 import { listSkills, resolveSkill } from "./skills";
 import { centeringApplies } from "@shared/prompts";
@@ -143,6 +166,10 @@ interface SourceRow {
   framing: string | null;
   /** Per-photo skill inside a Zaid creative direction batch; null = the batch's skill. */
   skill: string | null;
+  /** AI Baby pack or set: the baby this photo belongs to. */
+  baby: number | null;
+  /** AI Baby: boy or girl chosen for this product; null follows the batch. */
+  gender: BabyGender | null;
 }
 
 const SUBMIT_TIMEOUT_MS = 3 * 60 * 1000; // processing without a request id for this long = lost (page reload, dropped tick)
@@ -445,6 +472,7 @@ async function storeResultBytes(
     task.id,
   );
 
+  const fabric = task.card === FABRIC_CARD && !isBaby(config.mode);
   let qa: QA;
   const googleKey = (await resolveGoogleAuth(env)).auth;
   const openaiKey = googleKey ? null : (await resolveOpenAIKey(env)).key;
@@ -473,12 +501,12 @@ async function storeResultBytes(
       if (twin) identity = await objectBytes(env, twin.keys[0]);
       try {
         qa = googleKey
-          ? await reviewWithGoogle(googleKey, ref, result, task.card === FABRIC_CARD, identity)
-          : await reviewWithOpenAI(openaiKey!, ref, result, task.card === FABRIC_CARD, identity);
+          ? await reviewWithGoogle(googleKey, ref, result, fabric, identity)
+          : await reviewWithOpenAI(openaiKey!, ref, result, fabric, identity);
       } catch (e) {
         const oa = googleKey ? (await resolveOpenAIKey(env)).key : null;
         if (oa && googleUnavailable(e))
-          qa = await reviewWithOpenAI(oa, ref, result, task.card === FABRIC_CARD, identity);
+          qa = await reviewWithOpenAI(oa, ref, result, fabric, identity);
         else throw e;
       }
     } catch (e) {
@@ -677,6 +705,17 @@ async function eligibleQueued(
   );
   // The highest shot (_02 before _01) leads every set; the others follow its scene and light.
   if (SKILL_MODES.has(config.mode)) return setAwareQueue(env, batch, queued, limit, true);
+  if (isBaby(config.mode)) {
+    // Baby 1 of a pack goes first and the others wait to follow it. When it fails, the next one leads.
+    const packs = await packTasks(env, batch, config);
+    const waits = new Set<string>();
+    for (const pack of packs.values()) {
+      if (pack.some((t) => !!t.output)) continue;
+      const lead = pack.findIndex((t) => t.status !== "failed");
+      for (const t of pack.slice(lead + 1)) waits.add(t.id);
+    }
+    return queued.filter((t) => !waits.has(t.id)).slice(0, limit);
+  }
   if (config.mode !== "1") return queued.slice(0, limit);
   const out: TaskRow[] = [];
   for (const t of queued) {
@@ -1471,11 +1510,218 @@ async function noPromptPlan(
   return plan;
 }
 
+/** What an AI Baby image is made from, stored on the task. */
+interface BabyPlan {
+  baby: true;
+  pose: BabyPose;
+  ref: string;
+  outfit: OutfitRead | null;
+  notes?: string;
+  /** Pack: the reference photo gives only the pose; the baby and the room are those of the pack. */
+  room?: true;
+}
+
+/** The other selected photos of the outfit this photo leads, in name order. */
+async function outfitParts(env: Env, config: Config, source: SourceRow): Promise<SourceRow[]> {
+  const rows = await all<SourceRow>(
+    env.DB,
+    "SELECT * FROM sources WHERE batch = (SELECT batch FROM sources WHERE id = ?) AND role = 'part' ORDER BY name",
+    source.id,
+  );
+  const key = outfitKey(source.name, config.babyOutfit);
+  return rows.filter((r) => outfitKey(r.name, config.babyOutfit) === key && r.baby === source.baby);
+}
+
+type PackTask = TaskRow & {
+  source_name: string;
+  source_baby: number;
+};
+
+/** The images of every pack or set in a batch, by product, baby 1 first. */
+async function packTasks(
+  env: Env,
+  batch: BatchRow,
+  config: Config,
+): Promise<Map<string, PackTask[]>> {
+  const packs = new Map<string, PackTask[]>();
+  for (const t of await all<PackTask>(
+    env.DB,
+    "SELECT t.*, s.name AS source_name, s.baby AS source_baby FROM tasks t JOIN sources s ON s.id = t.source WHERE t.batch = ? AND s.baby IS NOT NULL ORDER BY s.baby",
+    batch.id,
+  )) {
+    const key = outfitKey(t.source_name, config.babyOutfit);
+    packs.set(key, [...(packs.get(key) ?? []), t]);
+  }
+  return packs;
+}
+
+/**
+ * The finished image the other babies of a pack follow, so they show the same baby in the same
+ * room, each in a pose of its own: the first baby that has a result. A revision follows its own result instead.
+ */
+async function packSibling(
+  env: Env,
+  batch: BatchRow,
+  config: Config,
+  task: TaskRow,
+  source: SourceRow,
+): Promise<PackTask | null> {
+  if (!source.baby || task.output) return null;
+  const packs = await packTasks(env, batch, config);
+  const pack = packs.get(outfitKey(source.name, config.babyOutfit)) ?? [];
+  return pack.find((t) => t.id !== task.id && !!t.output) ?? null;
+}
+
+/**
+ * Chooses the reference photo of an AI Baby image: the image's number picks the pose, then a photo
+ * of that library is picked at random among those used least in the batch. A ticked library
+ * without photos is left out.
+ */
+async function babyPlan(
+  env: Env,
+  batch: BatchRow,
+  config: Config,
+  task: TaskRow,
+  source: SourceRow,
+  parts: SourceRow[],
+  sibling: PackTask | null,
+): Promise<BabyPlan> {
+  if (task.brief) {
+    const stored = JSON.parse(task.brief) as Partial<BabyPlan>;
+    if (stored.baby && stored.ref && (await referenceExists(env, stored.ref)))
+      return stored as BabyPlan;
+  }
+  const libraryOf = (p: BabyPose) => babyLibrary(p, config.babyCollection);
+  // A pack stays standing, seated or lying like its first result, in the same room. Each baby takes
+  // the pose of another photo of that library; the order is fixed, so babies that start at the same
+  // moment never pick the same one.
+  const made = sibling?.brief ? (JSON.parse(sibling.brief) as Partial<BabyPlan>) : null;
+  if (sibling && made?.baby && made.pose && made.ref) {
+    const photos = await all<{ id: string; gender: string | null }>(
+      env.DB,
+      "SELECT id, gender FROM refs WHERE skill = ? ORDER BY created, id",
+      libraryOf(made.pose),
+    );
+    if (photos.length) {
+      const outfit = await readOutfit(env, source, parts);
+      const library = refsForGender(
+        photos,
+        chosenGender(config, source.gender) ?? readGender(made.outfit ?? outfit),
+      );
+      const plan: BabyPlan = {
+        baby: true,
+        pose: made.pose,
+        ref: packReference(
+          library.map((r) => r.id),
+          { baby: sibling.source_baby, ref: made.ref },
+          source.baby ?? 1,
+        ),
+        outfit: outfit && { ...outfit, baby: made.outfit?.baby ?? outfit.baby },
+        room: true,
+      };
+      plan.notes = await referenceNotes(env, plan.ref, "baby");
+      task.brief = JSON.stringify(plan);
+      await run(env.DB, "UPDATE tasks SET brief = ? WHERE id = ?", task.brief, task.id);
+      return plan;
+    }
+  }
+  const chosen = babyPoses(config);
+  const refs = await all<{ id: string; skill: string; gender: string | null }>(
+    env.DB,
+    `SELECT id, skill, gender FROM refs WHERE skill IN (${chosen.map(() => "?").join(", ")}) ORDER BY created`,
+    ...chosen.map(libraryOf),
+  );
+  const poses = chosen.filter((p) => refs.some((r) => r.skill === libraryOf(p)));
+  const pose = babyPoseFor(poses, task.card);
+  if (!pose)
+    throw new StudioError(
+      config.babyCollection
+        ? "The collection chosen for this batch has no reference photos for the chosen poses: add some, or choose another collection."
+        : "AI Baby needs reference photos: add some to the Standing, Seated or Lying library first.",
+      428,
+      true,
+    );
+  const used = new Map<string, number>();
+  for (const row of await all<{ ref: string | null }>(
+    env.DB,
+    "SELECT json_extract(brief, '$.ref') AS ref FROM tasks WHERE batch = ? AND id != ? AND brief LIKE '{\"baby\":true%'",
+    batch.id,
+    task.id,
+  ))
+    if (row.ref) used.set(row.ref, (used.get(row.ref) ?? 0) + 1);
+  const outfit = await readOutfit(env, source, parts);
+  const plan: BabyPlan = {
+    baby: true,
+    pose,
+    ref: pickLeastUsed(
+      refsForGender(
+        refs.filter((r) => r.skill === libraryOf(pose)),
+        chosenGender(config, source.gender) ?? readGender(outfit),
+      ),
+      used,
+    ),
+    outfit,
+  };
+  plan.notes = await referenceNotes(env, plan.ref, "baby");
+  task.brief = JSON.stringify(plan);
+  await run(env.DB, "UPDATE tasks SET brief = ? WHERE id = ?", task.brief, task.id);
+  return plan;
+}
+
+/**
+ * What the flat lay photos show: the garments, whether a top or a bottom is missing, boy or girl.
+ * Kept in the leading photo's `framing` column, so every image of the outfit follows one answer
+ * even when they start at the same moment: the first answer stored wins.
+ */
+async function readOutfit(
+  env: Env,
+  source: SourceRow,
+  parts: SourceRow[],
+): Promise<OutfitRead | null> {
+  const stored = async () => {
+    const row = await first<{ framing: string | null }>(
+      env.DB,
+      "SELECT framing FROM sources WHERE id = ?",
+      source.id,
+    );
+    return row?.framing ? parseOutfitRead(row.framing) : null;
+  };
+  const known = await stored();
+  if (known) return known;
+  try {
+    const photos: ImageBytes[] = [];
+    for (const s of [source, ...parts]) photos.push(await sourceBytes(env, s));
+    const read = parseOutfitRead(
+      await askVision(env, OUTFIT_READ_INSTRUCTION, photos, OUTFIT_SCHEMA),
+    );
+    if (!read) return null;
+    await run(
+      env.DB,
+      "UPDATE sources SET framing = ? WHERE id = ? AND framing IS NULL",
+      JSON.stringify(read),
+      source.id,
+    );
+    return (await stored()) ?? read;
+  } catch (e) {
+    console.error("[ai baby] outfit read failed", errorMessage(e));
+    return null;
+  }
+}
+
 /** A random item among those used the fewest times. */
 function pickLeastUsed(items: { id: string }[], used: Map<string, number>): string {
   const min = Math.min(...items.map((i) => used.get(i.id) ?? 0));
   const pool = items.filter((i) => (used.get(i.id) ?? 0) === min);
   return pool[Math.floor(Math.random() * pool.length)].id;
+}
+
+export type ReferenceKind = "scene" | "pose" | "baby";
+
+/** How the photos of a library are read; null for the libraries the prompt builder looks at itself. */
+export function referenceKind(library: string): ReferenceKind | null {
+  if (library === NP_POSES) return "pose";
+  if (library === NP_BACKGROUNDS) return "scene";
+  return isBabyLibrary(library) ? "baby" : null;
 }
 
 /**
@@ -1485,7 +1731,7 @@ function pickLeastUsed(items: { id: string }[], used: Map<string, number>): stri
 export async function referenceNotes(
   env: Env,
   id: string,
-  kind: "scene" | "pose",
+  kind: ReferenceKind,
 ): Promise<string | undefined> {
   const row = await first<{ notes: string | null }>(
     env.DB,
@@ -1499,24 +1745,25 @@ export async function referenceNotes(
     if (notes) await run(env.DB, "UPDATE refs SET notes = ? WHERE id = ?", notes, id);
     return notes || undefined;
   } catch (e) {
-    console.error(`[no prompt] ${kind} read failed`, errorMessage(e));
+    console.error(`[references] ${kind} read failed`, errorMessage(e));
     return undefined;
   }
 }
+
+const READ_LIBRARIES = [NP_BACKGROUNDS, NP_POSES, ...BABY_LIBRARY_PATTERNS];
 
 /** Stored in refs.notes when a photo could not be read twice, so the cron stops paying for it. */
 const UNREADABLE = "-";
 
 /**
- * Cron warm-up: reads a few No prompt references that have no notes yet (photos added before the
+ * Cron warm-up: reads a few No prompt and AI Baby references that have no notes yet (photos added before the
  * reads existed, or whose read failed at upload), so a batch never waits for them.
  */
 export async function readPendingReferences(env: Env, limit = 4): Promise<number> {
   const rows = await all<{ id: string; skill: string }>(
     env.DB,
-    "SELECT id, skill FROM refs WHERE skill IN (?, ?) AND notes IS NULL ORDER BY created LIMIT ?",
-    NP_BACKGROUNDS,
-    NP_POSES,
+    `SELECT id, skill FROM refs WHERE (${READ_LIBRARIES.map(() => "skill LIKE ?").join(" OR ")}) AND notes IS NULL ORDER BY created LIMIT ?`,
+    ...READ_LIBRARIES,
     limit,
   );
   if (!rows.length) return 0;
@@ -1526,7 +1773,7 @@ export async function readPendingReferences(env: Env, limit = 4): Promise<number
   let done = 0;
   await Promise.all(
     rows.map(async (r) => {
-      const notes = await referenceNotes(env, r.id, r.skill === NP_POSES ? "pose" : "scene");
+      const notes = await referenceNotes(env, r.id, referenceKind(r.skill) ?? "baby");
       if (notes) done++;
       // Still nothing after the upload-time attempt and this one: leave it alone from now on.
       else
@@ -1557,7 +1804,7 @@ export async function askVision(
   if (!google && !openai) throw new StudioError("Connect Google or OpenAI first.", 428, true);
   if (!google) return askVisionOpenAI(openai!, instruction, images, fetch, "gpt-4.1-mini");
   try {
-    return await askVisionGoogle(google, instruction, images, schema);
+    return await visionGoogle(env, google, instruction, images, schema);
   } catch (e) {
     const detail = errorMessage(e);
     if (!openai || !(googleUnavailable(e) || isRateLimit(e))) throw e;
@@ -1589,8 +1836,12 @@ export async function runLearning(
 export async function runReferenceRead(
   env: Env,
   image: ImageBytes,
-  kind: "scene" | "pose",
+  kind: ReferenceKind,
 ): Promise<string> {
+  if (kind === "baby")
+    return parseBabyReference(
+      await askVision(env, BABY_REFERENCE_INSTRUCTION, [image], BABY_REFERENCE_SCHEMA),
+    );
   const instruction = kind === "scene" ? SCENE_READ_INSTRUCTION : POSE_READ_INSTRUCTION;
   const schema = kind === "scene" ? SCENE_SCHEMA : POSE_SCHEMA;
   const parse = kind === "scene" ? parseSceneNotes : parsePoseNotes;
@@ -1774,6 +2025,22 @@ async function promptFor(
       edit,
       { scene: plan?.scene, pose: plan?.poseNotes },
     );
+  } else if (isBaby(config.mode)) {
+    // Stored on the task when the images were gathered.
+    const plan = JSON.parse(task.brief!) as BabyPlan;
+    // After a content checker refused the prompt, the retry leaves the written descriptions out.
+    const compact = /content check/i.test(task.error ?? "");
+    prompt = buildBabyPrompt({
+      photos: roles.outfit ?? 1,
+      pose: plan.pose,
+      gender: chosenGender(config, source.gender),
+      outfit: plan.outfit && compact ? { ...plan.outfit, garments: [] } : plan.outfit,
+      notes: compact ? undefined : plan.notes,
+      extra: config.prompt,
+      edit,
+      room: roles.set ? "series" : plan.room ? "result" : undefined,
+      revision: roles.revision,
+    });
   } else if (SKILL_MODES.has(config.mode)) {
     const brief = await ensureBrief(env, batch, config, task, source);
     const stored = source.framing?.split("|") ?? [];
@@ -1838,6 +2105,7 @@ async function submitTask(
     background: false,
     pose: false,
     twin: 0,
+    outfit: 0,
   };
   if (swatchHex) {
     imageUrls.push(await swatchEngineUrl(env, client, swatchHex));
@@ -1892,6 +2160,19 @@ async function submitTask(
       imageUrls.push(await outputEngineUrl(env, client, sibling));
       roles.set = true;
     }
+  }
+  if (isBaby(config.mode)) {
+    const parts = await outfitParts(env, config, source);
+    const sibling = await packSibling(env, batch, config, task, source);
+    const plan = await babyPlan(env, batch, config, task, source, parts, sibling);
+    for (const s of parts) imageUrls.push(await sourceEngineUrl(env, client, s));
+    roles.outfit = imageUrls.length;
+    // The pose photo goes last: attached last, the finished image was copied with its pose.
+    if (sibling) {
+      imageUrls.push(await outputEngineUrl(env, client, sibling));
+      roles.set = true;
+    }
+    imageUrls.push(await referenceEngineUrl(env, client, plan.ref));
   }
   if (isNoPrompt(config.mode)) {
     const plan = await noPromptPlan(env, batch, task, source);
@@ -1969,7 +2250,9 @@ async function enqueueImage(
   const job: ImageJob = { batch: batch.id, task: task.id, lease };
   if (env.RUNNER) {
     // A fresh object per attempt, so a retry never meets the previous attempt's state.
-    const stub = env.RUNNER.get(env.RUNNER.idFromName(`${task.id}:${lease}`));
+    const stub = env.RUNNER.get(env.RUNNER.idFromName(`${task.id}:${lease}`), {
+      locationHint: RUNNER_LOCATIONS[0],
+    });
     const r = await stub.fetch("https://runner/run", { method: "POST", body: JSON.stringify(job) });
     if (!r.ok) throw new StudioError(`The image runner did not take the job (${r.status}).`, 502);
   } else await env.IMAGES!.send(job);
@@ -2036,6 +2319,7 @@ async function submitOpenAITask(
     background: false,
     pose: false,
     twin: 0,
+    outfit: 0,
   };
   if (swatchHex) {
     images.push(await swatchBytes(swatchHex));
@@ -2086,6 +2370,19 @@ async function submitOpenAITask(
       images.push(await outputBytes(env, sibling));
       roles.set = true;
     }
+  }
+  if (isBaby(config.mode)) {
+    const parts = await outfitParts(env, config, source);
+    const sibling = await packSibling(env, batch, config, task, source);
+    const plan = await babyPlan(env, batch, config, task, source, parts, sibling);
+    for (const s of parts) images.push(await sourceBytes(env, s));
+    roles.outfit = images.length;
+    // The pose photo goes last (see submitTask).
+    if (sibling) {
+      images.push(await outputBytes(env, sibling));
+      roles.set = true;
+    }
+    images.push(await referenceBytes(env, plan.ref));
   }
   if (isNoPrompt(config.mode)) {
     const plan = await noPromptPlan(env, batch, task, source);
@@ -2455,6 +2752,7 @@ async function collectReferenceKeys(
     background: false,
     pose: false,
     twin: 0,
+    outfit: 0,
   };
   if (swatchHex) {
     keys.push(await swatchKey(env, swatchHex));
@@ -2510,6 +2808,21 @@ async function collectReferenceKeys(
       keys.push(sibling.output);
       roles.set = true;
     }
+  }
+  if (isBaby(config.mode)) {
+    const parts = await outfitParts(env, config, source);
+    const sibling = await packSibling(env, batch, config, task, source);
+    const plan = await babyPlan(env, batch, config, task, source, parts, sibling);
+    keys.push(...parts.map((s) => s.reference_key || s.key));
+    roles.outfit = keys.length;
+    const ref = await first<{ key: string }>(env.DB, "SELECT key FROM refs WHERE id = ?", plan.ref);
+    if (!ref) throw new StudioError("Reference photo is missing from the library.", 500);
+    // The pose photo goes last (see submitTask).
+    if (sibling?.output) {
+      keys.push(sibling.output);
+      roles.set = true;
+    }
+    keys.push(ref.key);
   }
   if (isNoPrompt(config.mode)) {
     const plan = await noPromptPlan(env, batch, task, source);

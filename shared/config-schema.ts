@@ -1,5 +1,8 @@
 import { z } from "zod";
 import {
+  BABY_GENDERS,
+  BABY_GROUPINGS,
+  BABY_POSES,
   INPUT_TYPES,
   MARKETS,
   MAX_COUNT,
@@ -45,6 +48,13 @@ export const configSchema = z.object({
   twinHair: z.string().max(160).optional(),
   modelDescription: z.string().max(4000),
   center: z.boolean(),
+  babyPoses: z.array(z.enum(BABY_POSES)).max(BABY_POSES.length).optional(),
+  babyOutfit: z.enum(BABY_GROUPINGS).optional(),
+  babyGender: z.enum(BABY_GENDERS).optional(),
+  babyCollection: z
+    .string()
+    .regex(/^(c[0-9a-f]{8})?$/)
+    .optional(),
 });
 
 /** Compile-time check that the schema produces exactly the shared Config shape. */

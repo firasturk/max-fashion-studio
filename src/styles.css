@@ -7166,6 +7166,125 @@ body {
   }
 }
 
+/* AI Baby: which pose libraries a batch uses */
+.baby-poses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.baby-poses button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.baby-poses button.active {
+  border-color: var(--accent-border-hover);
+  font-weight: 600;
+}
+.baby-poses button:disabled {
+  cursor: default;
+  opacity: 0.75;
+}
+
+/* AI Baby: normal product or pack, and which baby wears a photo */
+.folder-head .baby-note {
+  padding: 3px 9px;
+  border: 1px solid var(--accent-border-hover);
+  border-radius: 999px;
+}
+.baby-pick {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 9px;
+  font-size: 11px;
+}
+.baby-pick select {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface, transparent);
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+}
+.baby-pick option {
+  color: #111;
+}
+.folder-head .baby-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  order: 3;
+  flex-basis: 100%;
+}
+.folder-head:has(.baby-picks) {
+  flex-wrap: wrap;
+}
+.folder-head .baby-pick {
+  margin: 0;
+}
+@media (max-width: 700px) {
+  .folder-head {
+    flex-wrap: wrap;
+  }
+}
+.brief-box .baby-ref {
+  width: 96px;
+  height: 96px;
+  margin-top: 6px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+.folder-head .baby-note.none {
+  color: var(--warning);
+  border-color: var(--warning);
+  font-weight: 600;
+}
+/* AI Baby: Boy, Girl or Both label on a reference photo. */
+.ref-gender {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: 4px;
+  width: calc(100% - 8px);
+  height: 22px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #fff;
+  background: rgb(0 0 0 / 0.68);
+  cursor: pointer;
+}
+.ref-gender.boy {
+  background: #1d5fd0;
+}
+.ref-gender.girl {
+  background: #b8327a;
+}
+.ref-gender option {
+  color: #111;
+  background: #fff;
+}
+.prompt-tip.ref-missing {
+  color: var(--warning);
+  font-weight: 600;
+}
+
 /* Two-step verification: setup, the code screen and the Security page. */
 .ts-card {
   max-width: 460px;

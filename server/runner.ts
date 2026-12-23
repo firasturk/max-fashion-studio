@@ -6,6 +6,7 @@
 import type { Env, ImageJob } from "./env";
 import { errorMessage } from "./errors";
 import { advanceBatch, runImageJob } from "./engine";
+import { VISION_URL, answerVision } from "./vision";
 import { importFolder, type ImportJob } from "./drive";
 
 export class ImageRunner {
@@ -16,6 +17,7 @@ export class ImageRunner {
 
   /** The driver hands the job over; the alarm runs it after this short request has answered. */
   async fetch(request: Request): Promise<Response> {
+    if (request.url === VISION_URL) return answerVision(this.env, request);
     const job = (await request.json()) as ImageJob | ImportJob;
     await this.state.storage.put("job", job);
     await this.state.storage.setAlarm(Date.now());

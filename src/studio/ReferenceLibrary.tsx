@@ -3,7 +3,9 @@ import { createPortal } from "react-dom";
 import { ImagePlus, LoaderCircle, X } from "lucide-react";
 import { toast } from "sonner";
 import { track } from "@/lib/track";
-import { del, get } from "@/api";
+import { del, get, put } from "@/api";
+import { gendersWithoutRefs } from "@shared/baby";
+import type { BabyGender } from "@shared/config";
 import { makeReference } from "@/lib/image";
 
 interface Reference {
@@ -12,6 +14,8 @@ interface Reference {
   created: number;
   /** Pose photos: the framing they are used for. */
   framing?: string | null;
+  /** AI Baby: boy or girl; null is for both. */
+  gender: string | null;
 }
 
 const FRAMING_LABEL: Record<string, string> = {
@@ -28,12 +32,18 @@ const FRAMING_LABEL: Record<string, string> = {
 export default function ReferenceLibrary({
   skill,
   title,
+  hint = "Each image borrows background, pose and lighting from one of them, rotating so results differ; clothes, hats, bags and accessories are never copied.",
   onChanged,
+  genders,
 }: {
   skill: string;
   title: string;
+  /** What the photos are used for, shown under the library. */
+  hint?: string;
   /** Called after photos were added or removed, with the new count. */
   onChanged?: (count: number) => void | Promise<void>;
+  /** AI Baby: what the batch needs. Each photo then gets a Boy, Girl or Both label. */
+  genders?: (BabyGender | null | undefined)[];
 }) {
   const [items, setItems] = useState<Reference[]>([]);
   const [busy, setBusy] = useState(false);
@@ -83,6 +93,22 @@ export default function ReferenceLibrary({
       if (input.current) input.current.value = "";
     }
   }
+
+  async function label(id: string, gender: string) {
+    const before = items.find((r) => r.id === id)?.gender ?? null;
+    const set = (g: string | null) =>
+      setItems((l) => l.map((r) => (r.id === id ? { ...r, gender: g } : r)));
+    set(gender === "both" ? null : gender);
+    try {
+      await put(`/api/studio/references/${id}/gender`, { gender });
+      track("reference", { action: "labelled", library: skill, id, gender });
+    } catch (e) {
+      set(before);
+      toast.error((e as Error).message);
+    }
+  }
+
+  const missing = genders ? gendersWithoutRefs(items, genders) : [];
 
   async function remove(id: string) {
     if (!window.confirm("Remove this reference photo from the library?")) return;
@@ -140,6 +166,18 @@ export default function ReferenceLibrary({
               >
                 <X size={12} />
               </button>
+              {genders && (
+                <select
+                  className={`ref-gender ${r.gender ?? ""}`}
+                  aria-label={`Boy or girl for ${r.name ?? "reference"}`}
+                  value={r.gender ?? "both"}
+                  onChange={(e) => void label(r.id, e.target.value)}
+                >
+                  <option value="both">Both</option>
+                  <option value="boy">Boy</option>
+                  <option value="girl">Girl</option>
+                </select>
+              )}
               {r.framing && (
                 <span className="ref-tag">{FRAMING_LABEL[r.framing] ?? r.framing}</span>
               )}
@@ -147,17 +185,18 @@ export default function ReferenceLibrary({
           ))}
         </div>
       ) : (
-        <div className="prompt-tip">
-          No reference photos yet. Add a few: each image borrows background, pose and lighting from
-          one of them (never the clothes or accessories).
-        </div>
+        <div className="prompt-tip">No reference photos yet. Add a few. {hint}</div>
       )}
+      {missing.map((g) => (
+        <div className="prompt-tip ref-missing" key={g}>
+          No photo here is labelled {g === "boy" ? "Boy" : "Girl"} or Both, so baby {g}s will use
+          all of these photos.
+        </div>
+      ))}
       {preview && createPortal(<HoverPreview {...preview} />, document.body)}
       {items.length > 0 && (
         <div className="prompt-tip">
-          {items.length} photo{items.length > 1 ? "s" : ""}. Each image borrows background, pose and
-          lighting from one of them, rotating so results differ; clothes, hats, bags and accessories
-          are never copied.
+          {items.length} photo{items.length > 1 ? "s" : ""}. {hint}
         </div>
       )}
     </>

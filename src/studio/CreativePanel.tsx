@@ -1,4 +1,5 @@
 import { lazyScreen } from "@/lib/lazy";
+import { BABY_POSE_LABEL, babyLibrary, babyPoses } from "@shared/baby";
 import {
   Bookmark,
   Check,
@@ -16,6 +17,7 @@ import { toast } from "sonner";
 import { del, get, post } from "@/api";
 import { Switch } from "@/components/ui/switch";
 import Picker from "./Picker";
+import BabyCollections from "./BabyCollections";
 const SkillDialog = lazyScreen(() => import("./SkillDialog"));
 import { ChevronDown, Plus, RotateCcw, Star } from "lucide-react";
 const ReferenceLibrary = lazyScreen(() => import("./ReferenceLibrary"));
@@ -33,6 +35,11 @@ import {
   type Config,
   isSkillCampaign,
   usesBuilder,
+  BABY_GENDERS,
+  BABY_GROUPINGS,
+  BABY_POSES,
+  type BabyGender,
+  isBaby,
 } from "@shared/config";
 import { HAIR_STYLES, hairLabel, type ModelInfo } from "@shared/models";
 import type { EngineModel, LookInfo, Preset, SkillInfo, MoodBoardInfo } from "@shared/types";
@@ -62,7 +69,10 @@ export default function CreativePanel({
   onSkillsChanged,
   looks = [],
   onLooksChanged,
+  productGenders = [],
 }: {
+  /** AI Baby: boy or girl as chosen for single products. */
+  productGenders?: (BabyGender | null | undefined)[];
   config: Config;
   locked: boolean;
   saved: boolean;
@@ -283,7 +293,9 @@ export default function CreativePanel({
   const enabled = models.filter((m) => m.enabled);
   const modelItems = enabled.length ? enabled.map((m) => m.slug) : [config.model || defaultModel];
   const modelLabel = (slug: string) => models.find((m) => m.slug === slug)?.name ?? slug;
-  const realModelOnly = config.mode !== "1" && config.mode !== "6";
+  const babyMode = isBaby(config.mode);
+  const poses = babyPoses(config);
+  const realModelOnly = config.mode !== "1" && config.mode !== "6" && !babyMode;
 
   return (
     <aside className="config-panel">
@@ -424,8 +436,8 @@ export default function CreativePanel({
       <Picker
         value={config.input}
         label="Source type"
-        disabled={locked || realModelOnly}
-        items={realModelOnly ? ["model"] : INPUT_TYPES}
+        disabled={locked || realModelOnly || babyMode}
+        items={babyMode ? ["flatlay"] : realModelOnly ? ["model"] : INPUT_TYPES}
         onChange={(v) => onChange({ input: v as Config["input"] })}
       />
 
@@ -456,7 +468,9 @@ export default function CreativePanel({
               ? "Backgrounds per original"
               : config.mode === "3"
                 ? "Poses per original"
-                : "Images per original"}
+                : babyMode
+                  ? "Images per outfit"
+                  : "Images per original"}
           </label>
           <Picker
             value={String(config.count)}
@@ -750,6 +764,99 @@ export default function CreativePanel({
           </Suspense>
         </>
       )}
+      {babyMode && (
+        <>
+          <label className="field-label">Photos worn together as one outfit</label>
+          <Picker
+            value={config.babyOutfit ?? "product"}
+            label="Photos worn together as one outfit"
+            disabled={locked || saved}
+            items={BABY_GROUPINGS}
+            render={(v) =>
+              v === "folder"
+                ? "Same folder"
+                : v === "all"
+                  ? "All selected photos"
+                  : "Same product number"
+            }
+            onChange={(v) => onChange({ babyOutfit: v as Config["babyOutfit"] })}
+          />
+          <div className="prompt-tip">
+            Packs and sets are found automatically and get one image per baby, named <b>_1_1</b>,{" "}
+            <b>_1_2</b> and so on. Identical items give one baby: tick a photo marked Same as to add
+            another one. The babies of a pack share one room and take different photos of the first
+            chosen pose, repeating them when there are too few. Correct any product with its menus
+            in the photo list.
+          </div>
+          <div className="prompt-tip">
+            To combine a top and a bottom with different product numbers, choose Same folder or All
+            selected photos. Results take the product number of the first selected photo.
+          </div>
+          <label className="field-label">Boy or girl</label>
+          <Picker
+            value={config.babyGender ?? "auto"}
+            label="Boy or girl for this batch"
+            disabled={locked}
+            items={BABY_GENDERS}
+            render={(v) => (v === "auto" ? "Auto, from the clothes" : v === "boy" ? "Boy" : "Girl")}
+            onChange={(v) => onChange({ babyGender: v as Config["babyGender"] })}
+          />
+          <div className="prompt-tip">
+            For the whole batch. To change one product, use the menu next to its name in the photo
+            list. With Auto, neutral clothes can give either one.
+          </div>
+          <label className="field-label">Poses for this batch</label>
+          <div className="baby-poses">
+            {BABY_POSES.map((p) => {
+              const on = poses.includes(p);
+              return (
+                <button
+                  key={p}
+                  type="button"
+                  className={on ? "active" : ""}
+                  aria-pressed={on}
+                  disabled={locked || (on && poses.length === 1)}
+                  onClick={() =>
+                    onChange({
+                      babyPoses: BABY_POSES.filter((x) => (x === p ? !on : poses.includes(x))),
+                    })
+                  }
+                >
+                  {on && <Check size={13} />} {BABY_POSE_LABEL[p]}
+                </button>
+              );
+            })}
+          </div>
+          <div className="prompt-tip">
+            {config.count < poses.length
+              ? `Images take the poses in turn, so ${config.count} per outfit gives ${poses
+                  .slice(0, config.count)
+                  .map((p) => BABY_POSE_LABEL[p].toLowerCase())
+                  .join(" and ")} only. Choose ${poses.length} for one of each.`
+              : "Images take the poses in turn. A library without photos is left out."}
+          </div>
+          <BabyCollections
+            value={config.babyCollection ?? ""}
+            locked={locked}
+            onChange={(babyCollection) => onChange({ babyCollection })}
+          />
+          <div className="prompt-tip">
+            Label each photo below Boy, Girl or Both. A boy only gets photos marked Boy or Both, a
+            girl only Girl or Both.
+          </div>
+          <Suspense fallback={null}>
+            {BABY_POSES.map((p) => (
+              <ReferenceLibrary
+                key={babyLibrary(p, config.babyCollection)}
+                skill={babyLibrary(p, config.babyCollection)}
+                title={`${BABY_POSE_LABEL[p]} baby`}
+                genders={poses.includes(p) ? [config.babyGender ?? "auto", ...productGenders] : []}
+                hint="Each image follows the pose, background and look of one of them; the baby is always a new one and the clothes are never copied."
+              />
+            ))}
+          </Suspense>
+        </>
+      )}
       {config.mode !== "9" && (
         <>
           <div className="field-row">
@@ -758,7 +865,7 @@ export default function CreativePanel({
                 ? "Background direction"
                 : config.mode === "6"
                   ? "Extra instructions (optional)"
-                  : isSkillCampaign(config.mode)
+                  : isSkillCampaign(config.mode) || babyMode
                     ? "Extra requests for this skill (optional)"
                     : config.mode === "7"
                       ? "Extra direction for this batch (optional)"
@@ -785,7 +892,7 @@ export default function CreativePanel({
               <button
                 className="text-button"
                 disabled={locked}
-                onClick={() => onChange({ prompt: DEFAULT_PROMPT })}
+                onClick={() => onChange({ prompt: babyMode ? "" : DEFAULT_PROMPT })}
               >
                 Reset
               </button>
@@ -798,11 +905,14 @@ export default function CreativePanel({
             disabled={locked}
             onChange={(e) => onChange({ prompt: e.target.value })}
           />
-          {!isSkillCampaign(config.mode) && config.mode !== "6" && config.mode !== "7" && (
-            <div className="prompt-tip">
-              Each image also gets one of the built-in scenes: {SCENES.slice(0, 2).join(" ")} …
-            </div>
-          )}
+          {!isSkillCampaign(config.mode) &&
+            !babyMode &&
+            config.mode !== "6" &&
+            config.mode !== "7" && (
+              <div className="prompt-tip">
+                Each image also gets one of the built-in scenes: {SCENES.slice(0, 2).join(" ")} …
+              </div>
+            )}
         </>
       )}
 

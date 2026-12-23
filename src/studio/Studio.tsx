@@ -35,12 +35,13 @@ import { buildZips, convertImage, saveBlob, saveZips, type ZipEntry, fitImage } 
 import { setTrackContext, track } from "@/lib/track";
 import {
   DEFAULT_PROMPT,
-  cardsPerSource,
   exportsOriginals,
   type Config,
   isSkillCampaign,
   usesProductSets,
   usesBuilder,
+  isBaby,
+  type BabyGender,
 } from "@shared/config";
 import { estimateCost, formatUsd } from "@shared/pricing";
 import {
@@ -64,6 +65,14 @@ import type {
   User,
 } from "@shared/types";
 const AdminView = lazyScreen(() => import("./AdminView"));
+import {
+  babySourceName,
+  expectedImages,
+  outfitKey,
+  packResultName,
+  placePicked,
+} from "@shared/baby";
+import { useBabySort } from "./useBabySort";
 import type { PickedFile } from "@/lib/files";
 const PipelinePage = lazyScreen(() => import("./PipelinePage"));
 const SkillsPage = lazyScreen(() => import("./SkillsPage"));
@@ -359,8 +368,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
     (t) => !!t.output && (t.status === "ready" || t.status === "approved" || t.status === "review"),
   );
   const effectiveConfig: Config = { ...viewConfig, model: viewConfig.model || engine.model };
-  const pendingLeads = pending.filter((p) => p.role === "lead").length;
-  const pendingCost = estimateCost(effectiveConfig, pendingLeads * cardsPerSource(effectiveConfig));
+  const pendingCost = estimateCost(effectiveConfig, expectedImages(effectiveConfig, pending));
   const toRun = tasks.filter((t) => t.status === "queued" || t.status === "failed");
   const spentSoFar = tasks.reduce((n, t) => n + (t.cost || 0), 0);
   const queueCost = estimateCost(
@@ -470,6 +478,9 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
     for (const p of pending) URL.revokeObjectURL(p.url);
     setPending([]);
     setBatchName("");
+    // Every new batch starts on the normal AI Baby photos and on Auto for boy or girl.
+    setConfig((c) => ({ ...c, babyCollection: "", babyGender: "auto" }));
+    setGenders({});
     setDraft(null);
     setSelection(new Set());
     setTab("sources");
@@ -477,8 +488,13 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
     setPage("studio");
   }
 
+  /** AI Baby: products with their own boy or girl choice, by outfit key; the others follow the batch. */
+  const [genders, setGenders] = useState<Record<string, BabyGender>>({});
+  const sortingPhotos = pending.some((p) => p.sorting);
+  useBabySort(viewConfig, isBaby(viewConfig.mode) && !batch, pending, setPending);
+
   async function saveBatch() {
-    if (!pending.length || uploading) return;
+    if (!pending.length || uploading || sortingPhotos) return;
     setUploading(true);
     try {
       const id = batch
@@ -489,9 +505,16 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
               config: effectiveConfig,
             })
           ).id;
+      // AI Baby: each baby has one leading photo. A retry keeps the places of the first attempt.
+      const places = isBaby(effectiveConfig.mode)
+        ? placePicked(pending, effectiveConfig.babyOutfit)
+        : null;
+      const queue = pending.map((p, i) => ({
+        ...p,
+        placed: (batch && p.placed) || places?.[i] || { role: p.role, baby: null },
+      }));
       let uploaded = 0;
       const remaining: Pending[] = [];
-      const queue = [...pending];
       setProgress({ done: 0, total: queue.length });
       // Four uploads in flight at once: resizing happens in the browser while other files transfer.
       const worker = async () => {
@@ -501,7 +524,11 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
           const form = new FormData();
           form.append("file", p.file);
           form.append("name", p.name);
-          form.append("role", p.role);
+          form.append("role", p.placed.role);
+          if (p.placed.baby) form.append("baby", String(p.placed.baby));
+          const gender =
+            isBaby(effectiveConfig.mode) && genders[outfitKey(p.name, effectiveConfig.babyOutfit)];
+          if (gender) form.append("gender", gender);
           try {
             form.append("reference", await makeReference(p.file), "reference.jpg");
             await postForm(`/api/studio/upload?batch=${id}`, form);
@@ -646,7 +673,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
           : await convertImage(blob, format, viewConfig.outputQuality || 90);
         ext = format;
       }
-      const name = outputName(src.name, outputNumbers().get(t) ?? 1, ext);
+      const name = resultName(t, outputNumbers(), ext);
       saveBlob(blob, name.split("/").pop() ?? name);
     } catch (e) {
       toast.error((e as Error).message);
@@ -681,19 +708,36 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
     }
   }
 
+  /** The name a photo's results are numbered under: AI Baby always uses the bare product number. */
+  const resultSource = (name: string) => (isBaby(viewConfig.mode) ? babySourceName(name) : name);
+
+  /** Photos with the same key are one product: its images sit, and are downloaded, together. */
+  const setKey = (name: string) =>
+    isBaby(viewConfig.mode) ? outfitKey(name, viewConfig.babyOutfit) : productKey(name);
+
+  /** The export name of one result. The babies of a pack or set are `<product number>_1_<baby>`. */
+  function resultName(t: Task, numbers: Map<Task, number>, ext: string): string {
+    const src = sources.find((x) => x.id === t.source)!;
+    if (!isBaby(viewConfig.mode) || !src.baby)
+      return outputName(resultSource(src.name), numbers.get(t) ?? 1, ext);
+    const first = sources.find(
+      (x) => x.role === "lead" && x.baby === 1 && setKey(x.name) === setKey(src.name),
+    );
+    return packResultName((first ?? src).name, src.baby, ext);
+  }
+
   /** Every generated image's number within its product, over the whole batch, so names are stable. */
   function outputNumbers(): Map<Task, number> {
     const byId = new Map(sources.map((x) => [x.id, x]));
     return numberOutputs(
       ready,
-      (t) => byId.get(t.source)?.name ?? "",
+      (t) => resultSource(byId.get(t.source)?.name ?? ""),
       (t) => t.card,
     );
   }
 
   /** ZIP entries for a list of results, named and converted the way the export does it. */
   function zipEntriesFor(list: Task[]): ZipEntry[] {
-    const byId = new Map(sources.map((x) => [x.id, x]));
     const numbers = outputNumbers();
     const format = exportFormat(viewConfig);
     return list.map((t) => {
@@ -704,7 +748,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
           ? { format, quality: viewConfig.outputQuality || 90, fit }
           : undefined;
       return {
-        name: outputName(byId.get(t.source)!.name, numbers.get(t) ?? 1, convert?.format ?? srcExt),
+        name: resultName(t, numbers, convert?.format ?? srcExt),
         url: outputUrl(t),
         convert,
       };
@@ -715,21 +759,25 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
   async function downloadSet(t: Task) {
     if (exporting) return;
     const byId = new Map(sources.map((x) => [x.id, x]));
-    const key = productKey(byId.get(t.source)?.name ?? "");
-    const members = ready.filter((x) => productKey(byId.get(x.source)?.name ?? "") === key);
+    const key = setKey(byId.get(t.source)?.name ?? "");
+    const members = ready.filter((x) => setKey(byId.get(x.source)?.name ?? "") === key);
     if (!members.length) {
       toast.error("No generated images in this set yet.");
       return;
     }
     setExporting(true);
     try {
-      const folder = (byId.get(t.source)?.name ?? "").split("/").slice(0, -1).pop() || key;
+      const folder =
+        (byId.get(t.source)?.name ?? "").split("/").slice(0, -1).pop() ||
+        productKey(byId.get(t.source)?.name ?? "");
       const entries = zipEntriesFor(members);
       // The set's originals go in beside the AI images, in the same folder.
-      const originals = sources.filter((s) => productKey(s.name) === key);
+      const originals = sources.filter(
+        (s) => setKey(s.name) === key && !(isBaby(viewConfig.mode) && s.role === "supporting"),
+      );
       for (const s of originals) entries.push({ name: s.name, url: sourceUrl(s.id, "original") });
       await saveZips(await buildZips(entries), `${safeArchiveName(folder)}-AI`);
-      toast.success(`${members.length + originals.length} files of ${key} downloaded.`);
+      toast.success(`${members.length + originals.length} files of ${folder} downloaded.`);
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -752,6 +800,16 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
       if (originalsIncluded) {
         // Only the originals of the images being exported: a selection never ships extra folders.
         const wanted = new Set(chosen.map((t) => t.source));
+        if (isBaby(viewConfig.mode))
+          for (const s of sources)
+            if (s.role === "lead" && wanted.has(s.id))
+              for (const part of sources)
+                if (
+                  part.role === "part" &&
+                  part.baby === s.baby &&
+                  setKey(part.name) === setKey(s.name)
+                )
+                  wanted.add(part.id);
         for (const s of sources)
           if (wanted.has(s.id)) entries.push({ name: s.name, url: sourceUrl(s.id, "original") });
       }
@@ -1079,7 +1137,12 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
                 setConfig((c) => ({
                   ...c,
                   mode,
-                  input: mode === "1" || mode === "6" ? c.input : "model",
+                  input: isBaby(mode)
+                    ? "flatlay"
+                    : mode === "1" || mode === "6"
+                      ? c.input
+                      : "model",
+                  ratio: isBaby(mode) ? "1:1" : c.ratio,
                   // Zaid creative direction opens on Zaid's own mood board; the campaigns never use it.
                   skill: mode === "7" ? "zaid" : c.skill === "zaid" ? "editorial" : c.skill,
                   // The skill prompt builder writes its own scene text; the default prompt would only confuse it.
@@ -1089,7 +1152,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
                       : ""
                     : mode === "7"
                       ? zaidDirection
-                      : mode === "9"
+                      : mode === "9" || isBaby(mode)
                         ? ""
                         : usesBuilder(c.mode) || !c.prompt
                           ? DEFAULT_PROMPT
@@ -1113,6 +1176,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
               )}
               <CreativePanel
                 looks={looks}
+                productGenders={batch ? sources.map((s) => s.gender) : Object.values(genders)}
                 onLooksChanged={() => void loadLooks()}
                 config={viewConfig}
                 locked={locked}
@@ -1213,12 +1277,39 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
                         setPending((a) => a.filter((x) => x.url !== url));
                       }}
                       onRole={(url, role) =>
-                        setPending((a) => a.map((x) => (x.url === url ? { ...x, role } : x)))
+                        setPending((a) =>
+                          a.map((x) => (x.url === url ? { ...x, role, touched: true } : x)),
+                        )
                       }
                       onRoles={(urls, role) => {
                         const set = new Set(urls);
-                        setPending((a) => a.map((x) => (set.has(x.url) ? { ...x, role } : x)));
+                        setPending((a) =>
+                          a.map((x) => (set.has(x.url) ? { ...x, role, touched: true } : x)),
+                        );
                       }}
+                      onPack={(key, pack) =>
+                        setPending((a) =>
+                          a.map((x) =>
+                            outfitKey(x.name, viewConfig.babyOutfit) === key
+                              ? { ...x, pack, baby: pack ? x.sortedBaby : 1, touched: true }
+                              : x,
+                          ),
+                        )
+                      }
+                      genders={genders}
+                      onGender={(key, gender) =>
+                        setGenders((g) => {
+                          const next = { ...g };
+                          if (gender) next[key] = gender;
+                          else delete next[key];
+                          return next;
+                        })
+                      }
+                      onBaby={(url, baby) =>
+                        setPending((a) =>
+                          a.map((x) => (x.url === url ? { ...x, baby, touched: true } : x)),
+                        )
+                      }
                       onBatchName={setBatchName}
                       skills={skills}
                       canAssignSkill={
@@ -1299,7 +1390,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
                       <button
                         className="primary"
                         onClick={() => void saveBatch()}
-                        disabled={!pending.length || uploading}
+                        disabled={!pending.length || uploading || sortingPhotos}
                       >
                         {uploading ? (
                           <LoaderCircle className="spinning" size={17} />
@@ -1413,8 +1504,8 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
             selected?.output &&
             ready.filter(
               (x) =>
-                productKey(sources.find((y) => y.id === x.source)?.name ?? "") ===
-                productKey(sources.find((y) => y.id === selected.source)?.name ?? ""),
+                setKey(sources.find((y) => y.id === x.source)?.name ?? "") ===
+                setKey(sources.find((y) => y.id === selected.source)?.name ?? ""),
             ).length > 1
               ? () => void downloadSet(selected)
               : undefined
