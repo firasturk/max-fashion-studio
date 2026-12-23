@@ -4,6 +4,7 @@ import { postForm } from "@/api";
 import { makeReference } from "@/lib/image";
 import {
   MAX_SORT_PHOTOS,
+  byShot,
   isNotFlatLay,
   outfitKey,
   withCopies,
@@ -63,7 +64,7 @@ export function useBabySort(
     const jobs = [...groups.values()]
       .map((g) => g.filter((p) => !isNotFlatLay(p.name)))
       // A folder arrives in any order; the babies are numbered in the order of the file names.
-      .map((g) => g.sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true })))
+      .map((g) => g.sort((a, b) => byShot(a.name, b.name)))
       .filter((g) => g.length > 1 && !g.some((p) => p.touched));
     const waiting = new Set(jobs.flat().map((p) => p.url));
     patch(new Set([...out, ...waiting]), (p) => ({

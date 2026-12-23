@@ -200,11 +200,12 @@ export default function SourcesTab({
     (name.split("/").pop() ?? name)
       .replace(/\.[^.]+$/, "")
       .replace(new RegExp(`^${outfitLabel(name)}[\\s_-]+(?=.)`), "");
+  const NOTHING = "Nothing selected: tick at least one photo";
   /** "3 babies · 9 identical", for the products of one folder. */
   function productNote(list: Pending[]): string {
     if (list.some((p) => p.sorting)) return "Sorting the photos…";
     const count = list.filter((p) => placeOf.get(p.url)?.role === "lead").length;
-    if (!count) return "";
+    if (!count) return NOTHING;
     const spare = list.filter((p) => p.sameAs && p.role !== "lead").length;
     const total = `${count} ${count === 1 ? "baby" : "babies"}`;
     return spare ? `${total} · ${spare} identical` : total;
@@ -360,7 +361,7 @@ export default function SourcesTab({
           <div className="selection-actions">
             <button
               className="text-button"
-              disabled={uploading || leads === pending.length}
+              disabled={uploading || sorting || leads === pending.length}
               onClick={() =>
                 onRoles(
                   pending.map((p) => p.url),
@@ -372,7 +373,7 @@ export default function SourcesTab({
             </button>
             <button
               className="text-button"
-              disabled={uploading || leads === 0}
+              disabled={uploading || sorting || leads === 0}
               onClick={() =>
                 onRoles(
                   pending.map((p) => p.url),
@@ -511,7 +512,9 @@ export default function SourcesTab({
                       {picked} of {list.length} selected
                     </span>
                     {baby && productNote(list) && (
-                      <span className="baby-note">{productNote(list)}</span>
+                      <span className={`baby-note ${productNote(list) === NOTHING ? "none" : ""}`}>
+                        {productNote(list)}
+                      </span>
                     )}
                   </button>
                   {products.length === 1 && !list.some((p) => p.sorting) && (
@@ -523,14 +526,14 @@ export default function SourcesTab({
                   <div className="selection-actions">
                     <button
                       className="text-button"
-                      disabled={uploading || picked === list.length}
+                      disabled={uploading || picked === list.length || list.some((p) => p.sorting)}
                       onClick={() => onRoles(urls, "lead")}
                     >
                       All
                     </button>
                     <button
                       className="text-button"
-                      disabled={uploading || picked === 0}
+                      disabled={uploading || picked === 0 || list.some((p) => p.sorting)}
                       onClick={() => onRoles(urls, "supporting")}
                     >
                       None
@@ -552,7 +555,8 @@ export default function SourcesTab({
                               <input
                                 type="checkbox"
                                 checked={on}
-                                disabled={uploading}
+                                // A click while the photos are being sorted would undo the choice.
+                                disabled={uploading || p.sorting}
                                 onChange={(e) =>
                                   onRole(p.url, e.target.checked ? "lead" : "supporting")
                                 }
@@ -562,7 +566,7 @@ export default function SourcesTab({
                             <button
                               className="remove-image"
                               aria-label={`Remove ${p.name}`}
-                              disabled={uploading}
+                              disabled={uploading || p.sorting}
                               onClick={() => onRemove(p.url)}
                             >
                               <X size={14} />

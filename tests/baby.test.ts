@@ -12,6 +12,7 @@ import {
   chosenGender,
   isNotFlatLay,
   packResultName,
+  byShot,
   parsePhotoSort,
   packReference,
   placeOutfits,
@@ -158,6 +159,16 @@ describe("AI Baby packs and sets", () => {
     // Two different tops with the same trousers stay two complete babies.
     const set = parsePhotoSort(answer([F(1, 1), F(2, 2), F(1, 3), F(2, 3)]), 4);
     expect(short(set)).toEqual(["use1", "use2", "use1", "use2"]);
+  });
+  it("looks at an original before its copies, so the original is the one used", () => {
+    const names = ["1_01 copy 2.jpg", "1_02.jpg", "1_01 copy.jpg", "1_01.jpg", "1_10.jpg"];
+    expect(names.sort(byShot)).toEqual([
+      "1_01.jpg",
+      "1_01 copy.jpg",
+      "1_01 copy 2.jpg",
+      "1_02.jpg",
+      "1_10.jpg",
+    ]);
   });
   it("gives every identical photo a baby number of its own, copies of a file included", () => {
     const sort = parsePhotoSort(answer([F(1, 1), ["back", 0, 0], F(1, 1)]), 3);

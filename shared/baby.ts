@@ -183,6 +183,15 @@ export function isNotFlatLay(name: string): boolean {
   return /[\s_-]tag\b/i.test(stem) || /^\d{6,}_[01]_\d{1,3}$/.test(stem);
 }
 
+/**
+ * Order in which the photos of a product are looked at: by file name without the extension, so an
+ * original (`_01`) comes before its copies (`_01 copy`, `_01 copy 2`) and is the one used.
+ */
+export function byShot(a: string, b: string): number {
+  const stem = (name: string) => name.replace(/\.[^./]+$/, "");
+  return stem(a).localeCompare(stem(b), "en", { numeric: true });
+}
+
 /** Product number shown next to a photo. */
 export function outfitLabel(name: string): string {
   return productId(babySourceName(name)).split("/").pop() ?? name;

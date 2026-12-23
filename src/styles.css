@@ -7248,3 +7248,8 @@ body {
   border-radius: 8px;
   object-fit: cover;
 }
+.folder-head .baby-note.none {
+  color: var(--warning);
+  border-color: var(--warning);
+  font-weight: 600;
+}
