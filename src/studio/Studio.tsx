@@ -1161,6 +1161,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
               )}
               <CreativePanel
                 looks={looks}
+                productGenders={batch ? sources.map((s) => s.gender) : Object.values(genders)}
                 onLooksChanged={() => void loadLooks()}
                 config={viewConfig}
                 locked={locked}

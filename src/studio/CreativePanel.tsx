@@ -38,6 +38,7 @@ import {
   BABY_GENDERS,
   BABY_GROUPINGS,
   BABY_POSES,
+  type BabyGender,
   isBaby,
 } from "@shared/config";
 import { HAIR_STYLES, hairLabel, type ModelInfo } from "@shared/models";
@@ -68,7 +69,10 @@ export default function CreativePanel({
   onSkillsChanged,
   looks = [],
   onLooksChanged,
+  productGenders = [],
 }: {
+  /** AI Baby: boy or girl as chosen for single products. */
+  productGenders?: (BabyGender | null | undefined)[];
   config: Config;
   locked: boolean;
   saved: boolean;
@@ -836,12 +840,17 @@ export default function CreativePanel({
             locked={locked}
             onChange={(babyCollection) => onChange({ babyCollection })}
           />
+          <div className="prompt-tip">
+            Label each photo below Boy, Girl or Both. A boy only gets photos marked Boy or Both, a
+            girl only Girl or Both.
+          </div>
           <Suspense fallback={null}>
             {BABY_POSES.map((p) => (
               <ReferenceLibrary
                 key={babyLibrary(p, config.babyCollection)}
                 skill={babyLibrary(p, config.babyCollection)}
                 title={`${BABY_POSE_LABEL[p]} baby`}
+                genders={poses.includes(p) ? [config.babyGender ?? "auto", ...productGenders] : []}
                 hint="Each image follows the pose, background and look of one of them; the baby is always a new one and the clothes are never copied."
               />
             ))}

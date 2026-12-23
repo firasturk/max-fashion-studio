@@ -71,6 +71,30 @@ export function packReference(
   return library[(((from + baby - made.baby) % n) + n) % n] ?? made.ref;
 }
 
+/**
+ * The reference photos a boy or a girl may use: those labelled for them and those for both (null).
+ * A library without any is used in full. Without a known gender every photo may be used.
+ */
+export function refsForGender<T extends { gender: string | null }>(
+  refs: T[],
+  gender: "boy" | "girl" | null,
+): T[] {
+  const fit = refs.filter((r) => !gender || !r.gender || r.gender === gender);
+  return fit.length ? fit : refs;
+}
+
+/** Of the genders a batch may need, those a library has no photo for, neither theirs nor for both. */
+export function gendersWithoutRefs(
+  refs: { gender: string | null }[],
+  wanted: (BabyGender | null | undefined)[],
+): ("boy" | "girl")[] {
+  if (!refs.length) return [];
+  return (["boy", "girl"] as const).filter(
+    (g) =>
+      wanted.some((w) => w === "auto" || w === g) && !refs.some((r) => !r.gender || r.gender === g),
+  );
+}
+
 /* ───────────── Which photos make one outfit ───────────── */
 
 const PRODUCT_NUMBER = /^(\d{6,})(?!\d)/;
@@ -410,6 +434,11 @@ export function chosenGender(
   return g === "auto" ? null : g;
 }
 
+/** What the clothes say, when they say it. */
+export function readGender(outfit: OutfitRead | null | undefined): "boy" | "girl" | null {
+  return outfit && outfit.baby !== "either" ? outfit.baby : null;
+}
+
 /** Garment words the child wording filter would take for body words. */
 function garmentText(g: string): string {
   return g
@@ -468,8 +497,7 @@ export function buildBabyPrompt(p: BabyPromptInput): string {
   /** The finished image of the pack, when one is attached; the reference photo follows it. */
   const done = p.photos + 1;
   const ref = series ? done + 1 : done;
-  const read = p.outfit && p.outfit.baby !== "either" ? p.outfit.baby : null;
-  const gender = p.gender ?? read;
+  const gender = p.gender ?? readGender(p.outfit);
   const baby = gender ? `baby ${gender}` : "baby";
   // With a choice made, the reference's hair is left out: it may belong to the other one.
   const leaveOut = p.room ? "Place|Light|Camera|Hair" : p.gender ? "Hair" : null;

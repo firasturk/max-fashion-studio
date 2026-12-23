@@ -121,6 +121,7 @@ import {
   SORT_SCHEMA,
   cardsForSource,
   parsePhotoSort,
+  isBabyLibrary,
 } from "@shared/baby";
 import { createCollection, deleteCollection, listCollections, renameCollection } from "./baby";
 import { syncTracker, trackerView } from "./tracker";
@@ -1000,9 +1001,10 @@ studioRoutes.get("/references", async (c) => {
     name: string | null;
     created: number;
     framing: string | null;
+    gender: string | null;
   }>(
     c.env.DB,
-    "SELECT id, name, created, framing FROM refs WHERE skill = ? ORDER BY created",
+    "SELECT id, name, created, framing, gender FROM refs WHERE skill = ? ORDER BY created",
     skill,
   );
   return c.json({ references: items });
@@ -1115,6 +1117,21 @@ studioRoutes.post("/references", async (c) => {
     added.push(id);
   }
   return c.json({ ok: true, added });
+});
+
+/** AI Baby: a reference photo is for boys, for girls or for both. */
+studioRoutes.put("/references/:id/gender", async (c) => {
+  const { gender } = await body(c, z.object({ gender: z.enum(["boy", "girl", "both"]) }));
+  const id = c.req.param("id");
+  const row = await first<{ skill: string }>(c.env.DB, "SELECT skill FROM refs WHERE id = ?", id);
+  if (!row || !isBabyLibrary(row.skill)) throw new StudioError("Reference not found.", 404);
+  await run(
+    c.env.DB,
+    "UPDATE refs SET gender = ? WHERE id = ?",
+    gender === "both" ? null : gender,
+    id,
+  );
+  return c.json({ ok: true });
 });
 
 studioRoutes.delete("/references/:id", async (c) => {

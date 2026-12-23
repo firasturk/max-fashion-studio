@@ -13,6 +13,8 @@ import {
   isNotFlatLay,
   packResultName,
   byShot,
+  gendersWithoutRefs,
+  refsForGender,
   parsePhotoSort,
   packReference,
   placeOutfits,
@@ -202,6 +204,25 @@ describe("AI Baby packs and sets", () => {
       { role: "lead", baby: 4 },
     ]);
     expect(expectedImages(config, [{ ...item(1, true), role: "lead" }])).toBe(1);
+  });
+});
+
+describe("AI Baby reference labels", () => {
+  const boy = { id: "b", gender: "boy" };
+  const girl = { id: "g", gender: "girl" };
+  const both = { id: "x", gender: null };
+  it("gives a boy the photos for boys and for both, and all of them when there are none", () => {
+    expect(refsForGender([boy, girl, both], "boy")).toEqual([boy, both]);
+    expect(refsForGender([boy, girl, both], "girl")).toEqual([girl, both]);
+    expect(refsForGender([boy, girl, both], null)).toEqual([boy, girl, both]);
+    expect(refsForGender([girl], "boy")).toEqual([girl]);
+  });
+  it("says which gender a library has no photos for", () => {
+    expect(gendersWithoutRefs([girl], ["boy"])).toEqual(["boy"]);
+    expect(gendersWithoutRefs([girl], ["girl"])).toEqual([]);
+    expect(gendersWithoutRefs([girl], ["girl", "auto"])).toEqual(["boy"]);
+    expect(gendersWithoutRefs([girl, both], ["auto"])).toEqual([]);
+    expect(gendersWithoutRefs([], ["boy"])).toEqual([]);
   });
 });
 

@@ -108,6 +108,8 @@ import {
   babyLibrary,
   babyPoseFor,
   packReference,
+  readGender,
+  refsForGender,
   chosenGender,
   babyPoses,
   buildBabyPrompt,
@@ -1595,13 +1597,17 @@ async function babyPlan(
   // moment never pick the same one.
   const made = sibling?.brief ? (JSON.parse(sibling.brief) as Partial<BabyPlan>) : null;
   if (sibling && made?.baby && made.pose && made.ref) {
-    const library = await all<{ id: string }>(
+    const photos = await all<{ id: string; gender: string | null }>(
       env.DB,
-      "SELECT id FROM refs WHERE skill = ? ORDER BY created, id",
+      "SELECT id, gender FROM refs WHERE skill = ? ORDER BY created, id",
       libraryOf(made.pose),
     );
-    if (library.length) {
+    if (photos.length) {
       const outfit = await readOutfit(env, source, parts);
+      const library = refsForGender(
+        photos,
+        chosenGender(config, source.gender) ?? readGender(made.outfit ?? outfit),
+      );
       const plan: BabyPlan = {
         baby: true,
         pose: made.pose,
@@ -1620,9 +1626,9 @@ async function babyPlan(
     }
   }
   const chosen = babyPoses(config);
-  const refs = await all<{ id: string; skill: string }>(
+  const refs = await all<{ id: string; skill: string; gender: string | null }>(
     env.DB,
-    `SELECT id, skill FROM refs WHERE skill IN (${chosen.map(() => "?").join(", ")}) ORDER BY created`,
+    `SELECT id, skill, gender FROM refs WHERE skill IN (${chosen.map(() => "?").join(", ")}) ORDER BY created`,
     ...chosen.map(libraryOf),
   );
   const poses = chosen.filter((p) => refs.some((r) => r.skill === libraryOf(p)));
@@ -1643,14 +1649,18 @@ async function babyPlan(
     task.id,
   ))
     if (row.ref) used.set(row.ref, (used.get(row.ref) ?? 0) + 1);
+  const outfit = await readOutfit(env, source, parts);
   const plan: BabyPlan = {
     baby: true,
     pose,
     ref: pickLeastUsed(
-      refs.filter((r) => r.skill === libraryOf(pose)),
+      refsForGender(
+        refs.filter((r) => r.skill === libraryOf(pose)),
+        chosenGender(config, source.gender) ?? readGender(outfit),
+      ),
       used,
     ),
-    outfit: await readOutfit(env, source, parts),
+    outfit,
   };
   plan.notes = await referenceNotes(env, plan.ref, "baby");
   task.brief = JSON.stringify(plan);
