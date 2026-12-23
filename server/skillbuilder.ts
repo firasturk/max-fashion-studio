@@ -6,7 +6,8 @@
 import type { Env } from "./env";
 import { StudioError, errorMessage } from "./errors";
 import { resolveGoogleAuth, resolveOpenAIKey } from "./settings";
-import { askVisionGoogle, askVisionOpenAI } from "./editorial";
+import { askVisionOpenAI } from "./editorial";
+import { visionGoogle } from "./vision";
 import type { ImageBytes } from "./openai";
 
 const SCHEMA = {
@@ -52,7 +53,7 @@ export async function askVision(
   let text: string;
   if (google) {
     try {
-      text = await askVisionGoogle(google, instruction, images, schema);
+      text = await visionGoogle(env, google, instruction, images, schema);
     } catch (e) {
       if (openai && /location is not supported|credits are used up|\(4\d\d\)/.test(errorMessage(e)))
         text = await askVisionOpenAI(openai, instruction, images);
@@ -72,7 +73,12 @@ export async function buildSkillFromReferences(
   images: ImageBytes[],
 ): Promise<{ description: string; goal: string; library: string }> {
   if (!images.length) throw new StudioError("Add reference photos to this skill first.");
-  const cleaned = await askVision(env, skillBuilderInstruction(title, images.length), images, SCHEMA);
+  const cleaned = await askVision(
+    env,
+    skillBuilderInstruction(title, images.length),
+    images,
+    SCHEMA,
+  );
   const d = JSON.parse(cleaned) as { description?: string; goal?: string; library?: string };
   if (!d.goal || !d.library) throw new StudioError("The model returned an incomplete brief.", 502);
   return {

@@ -42,7 +42,6 @@ import {
   planRun,
   type EditorialBrief,
   type EditorialRequest,
-  askVisionGoogle,
   askVisionOpenAI,
   FRAMING_CHECK_INSTRUCTION,
   FRAMING_SCHEMA,
@@ -89,6 +88,7 @@ import {
 } from "./settings";
 import { GoogleImageClient, isGoogleModel } from "./google";
 import { VertexImageClient } from "./vertex";
+import { RUNNER_LOCATIONS, visionGoogle } from "./vision";
 import { FAL_MODELS, FalClient, decodeFalHandle, encodeFalHandle, isFalModel } from "./fal";
 import { signObjectUrl } from "./signed";
 import { twinFor } from "./twin";
@@ -1794,7 +1794,7 @@ export async function askVision(
   if (!google && !openai) throw new StudioError("Connect Google or OpenAI first.", 428, true);
   if (!google) return askVisionOpenAI(openai!, instruction, images, fetch, "gpt-4.1-mini");
   try {
-    return await askVisionGoogle(google, instruction, images, schema);
+    return await visionGoogle(env, google, instruction, images, schema);
   } catch (e) {
     const detail = errorMessage(e);
     if (!openai || !(googleUnavailable(e) || isRateLimit(e))) throw e;
@@ -2240,7 +2240,9 @@ async function enqueueImage(
   const job: ImageJob = { batch: batch.id, task: task.id, lease };
   if (env.RUNNER) {
     // A fresh object per attempt, so a retry never meets the previous attempt's state.
-    const stub = env.RUNNER.get(env.RUNNER.idFromName(`${task.id}:${lease}`));
+    const stub = env.RUNNER.get(env.RUNNER.idFromName(`${task.id}:${lease}`), {
+      locationHint: RUNNER_LOCATIONS[0],
+    });
     const r = await stub.fetch("https://runner/run", { method: "POST", body: JSON.stringify(job) });
     if (!r.ok) throw new StudioError(`The image runner did not take the job (${r.status}).`, 502);
   } else await env.IMAGES!.send(job);
