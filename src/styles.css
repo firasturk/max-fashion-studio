@@ -7165,3 +7165,136 @@ body {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Two-step verification: setup, the code screen and the Security page. */
+.ts-card {
+  max-width: 460px;
+}
+.ts-block {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ts-block h2 {
+  margin: 0;
+  font-size: 17px;
+}
+.ts-steps {
+  margin: 0;
+  padding-left: 22px;
+  list-style: decimal;
+  display: grid;
+  gap: 14px;
+  line-height: 1.5;
+}
+.ts-steps small {
+  display: block;
+  color: var(--ink-500);
+  overflow-wrap: anywhere;
+}
+.ts-steps code {
+  font-family: ui-monospace, monospace;
+  font-size: 12.5px;
+  user-select: all;
+}
+.ts-steps input {
+  display: block;
+  width: 100%;
+  max-width: 200px;
+  margin-top: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 18px;
+  letter-spacing: 0.18em;
+  font-variant-numeric: tabular-nums;
+}
+.ts-qrwrap {
+  margin: 10px 0 8px;
+}
+.ts-qr {
+  display: block;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+}
+.ts-codes {
+  list-style: none;
+  margin: 0;
+  padding: 14px 16px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--stage);
+  font-family: ui-monospace, monospace;
+  font-size: 14px;
+  user-select: all;
+}
+.ts-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ts-error {
+  color: var(--danger);
+}
+.auth-card .ts-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.auth-card .ts-check input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  flex: none;
+  accent-color: var(--blue);
+}
+.sec-card {
+  display: grid;
+  gap: 10px;
+  padding: 20px;
+  margin-bottom: 16px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface);
+  max-width: 720px;
+}
+.sec-card p {
+  margin: 0;
+  max-width: 62ch;
+}
+.sec-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.sec-title h2 {
+  margin: 0;
+  font-size: 18px;
+  letter-spacing: -0.01em;
+}
+.sec-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+.sec-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.sec-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}

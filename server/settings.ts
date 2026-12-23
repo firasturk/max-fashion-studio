@@ -34,16 +34,36 @@ function unb64(s: string): Uint8Array {
   return out;
 }
 
-export async function setSetting(env: Env, key: string, value: string): Promise<void> {
+/** Encrypts a value with the server's secret; the result is safe to store in the database. */
+export async function sealValue(env: Env, value: string): Promise<string> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const cipher = new Uint8Array(
     await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await aesKey(env), enc.encode(value)),
   );
+  return `${b64(iv)}.${b64(cipher)}`;
+}
+
+/** Reads a sealed value back, or null when it cannot be read (the server's secret changed). */
+export async function openValue(env: Env, sealed: string): Promise<string | null> {
+  const [iv, cipher] = sealed.split(".");
+  try {
+    const plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: unb64(iv) as BufferSource },
+      await aesKey(env),
+      unb64(cipher) as BufferSource,
+    );
+    return dec.decode(plain);
+  } catch {
+    return null;
+  }
+}
+
+export async function setSetting(env: Env, key: string, value: string): Promise<void> {
   await run(
     env.DB,
     "INSERT INTO settings (key, value, updated) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated = excluded.updated",
     key,
-    `${b64(iv)}.${b64(cipher)}`,
+    await sealValue(env, value),
     now(),
   );
 }
@@ -54,23 +74,16 @@ export async function getSetting(env: Env, key: string): Promise<string | null> 
     "SELECT value FROM settings WHERE key = ?",
     key,
   );
-  if (!row) return null;
-  const [iv, cipher] = row.value.split(".");
-  try {
-    const plain = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: unb64(iv) },
-      await aesKey(env),
-      unb64(cipher),
-    );
-    return dec.decode(plain);
-  } catch {
-    return null; // SESSION_SECRET changed; the setting must be entered again
-  }
+  // Null when SESSION_SECRET changed: the setting must be entered again.
+  return row ? openValue(env, row.value) : null;
 }
 
 export async function deleteSetting(env: Env, key: string): Promise<void> {
   await run(env.DB, "DELETE FROM settings WHERE key = ?", key);
 }
+
+/** Present when every account must use two-step verification. Its presence is the switch. */
+export const REQUIRE_TWO_STEP_SETTING = "require_two_step";
 
 export const ENGINE_KEY_SETTING = "higgsfield_api_key";
 
@@ -156,7 +169,8 @@ export async function resolveGoogleAuth(env: Env): Promise<{
   const k = await resolveGoogleKey(env);
   // The Gemini API key is preferred when asked for (its per-tier limits beat Vertex's shared pool);
   // otherwise a saved service account wins, and the key is the fallback.
-  if (env.GOOGLE_PREFER === "key" && k.key) return { auth: { key: k.key }, vertex: null, source: k.source };
+  if (env.GOOGLE_PREFER === "key" && k.key)
+    return { auth: { key: k.key }, vertex: null, source: k.source };
   const vertex = await resolveVertex(env);
   if (vertex) return { auth: { vertex }, vertex, source: "vertex" };
   return { auth: k.key ? { key: k.key } : null, vertex: null, source: k.source };

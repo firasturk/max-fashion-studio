@@ -46,6 +46,18 @@ const BUILD_ID = Object.keys(ASSETS)
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 
+// Browser protections on every response: HTTPS only, no framing by other sites, no type
+// guessing, no address leaking to other sites, and none of the device features the studio never uses.
+app.use("*", async (c, next) => {
+  await next();
+  c.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  c.header("X-Content-Type-Options", "nosniff");
+  c.header("X-Frame-Options", "SAMEORIGIN");
+  c.header("Content-Security-Policy", "frame-ancestors 'self'");
+  c.header("Referrer-Policy", "strict-origin-when-cross-origin");
+  c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
+});
+
 // Same-origin guard for state-changing requests. Browsers always send Origin on cross-origin POSTs.
 app.use("/api/*", async (c, next) => {
   if (c.req.method !== "GET" && c.req.method !== "HEAD") {
@@ -178,6 +190,8 @@ app.post("/api/hooks/dev-job", async (c) => {
 app.use("/api/admin/*", async (c, next) => {
   const user = await currentUser(c.env, getCookie(c, SESSION_COOKIE));
   if (!user) throw new StudioError("Sign in to use the studio.", 401);
+  // A workspace that requires two-step verification serves nothing to an account without it.
+  if (user.mustSetup) throw new StudioError("Set up two-step verification to continue.", 403);
   c.set("user", user);
   await next();
 });
@@ -186,6 +200,8 @@ app.route("/api/admin", adminRoutes);
 app.use("/api/studio/*", async (c, next) => {
   const user = await currentUser(c.env, getCookie(c, SESSION_COOKIE));
   if (!user) throw new StudioError("Sign in to use the studio.", 401);
+  // A workspace that requires two-step verification serves nothing to an account without it.
+  if (user.mustSetup) throw new StudioError("Set up two-step verification to continue.", 403);
   c.set("user", user);
   await next();
 });

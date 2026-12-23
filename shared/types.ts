@@ -8,6 +8,10 @@ export interface User {
   email: string;
   name: string;
   role: "admin" | "member";
+  /** Two-step verification is on for this account. */
+  twoStep?: boolean;
+  /** The workspace requires two-step verification and this account has not set it up yet. */
+  mustSetup?: boolean;
 }
 
 export interface Preset {

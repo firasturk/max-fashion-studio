@@ -12,6 +12,7 @@ import {
   Play,
   RotateCcw,
   Settings2,
+  ShieldCheck,
   SlidersHorizontal,
   Sun,
   Trash2,
@@ -68,6 +69,7 @@ const PipelinePage = lazyScreen(() => import("./PipelinePage"));
 const SkillsPage = lazyScreen(() => import("./SkillsPage"));
 const TrackerPage = lazyScreen(() => import("./TrackerPage"));
 const ModelsPage = lazyScreen(() => import("./ModelsPage"));
+const SecurityPage = lazyScreen(() => import("./SecurityPage"));
 const VideoPage = lazyScreen(() => import("./VideoPage"));
 const AskPalette = lazyScreen(() => import("./AskPalette"));
 const InboxPage = lazyScreen(() => import("./InboxPage"));
@@ -129,6 +131,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
     | "delivered"
     | "skills"
     | "models"
+    | "security"
     | "tracker"
     | "video"
     | "admin"
@@ -905,6 +908,14 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
           >
             {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
           </button>
+          <button
+            className={`rail-icon ${page === "security" ? "active" : ""}`}
+            onClick={() => setPage("security")}
+            title="Security"
+            aria-label="Security"
+          >
+            <ShieldCheck size={15} />
+          </button>
           {user.role === "admin" && (
             <button
               className={`rail-icon ${page === "admin" ? "active" : ""}`}
@@ -1024,6 +1035,10 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
         ) : page === "models" ? (
           <Suspense fallback={null}>
             <ModelsPage />
+          </Suspense>
+        ) : page === "security" ? (
+          <Suspense fallback={null}>
+            <SecurityPage />
           </Suspense>
         ) : page === "skills" ? (
           <Suspense fallback={null}>

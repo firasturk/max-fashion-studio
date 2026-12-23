@@ -15,7 +15,9 @@ import {
   RESEND_KEY_SETTING,
   HERO_KEYS,
   heroStamp,
+  REQUIRE_TWO_STEP_SETTING,
 } from "./settings";
+import { clearTwoStep, twoStepRequired } from "./auth";
 import { notify } from "./notify";
 import { activitySummary, logEvent } from "./events";
 import { addMemory, deleteMemory, LEARN_LAST_RUN, listMemory, setMemoryStatus } from "./memory";
@@ -37,6 +39,8 @@ export interface AdminSettings {
   notifyWebhook: string;
   notifyEmail: string;
   resendConfigured: boolean;
+  /** Every account must use two-step verification. */
+  requireTwoStep: boolean;
 }
 
 export async function readAdminSettings(env: Env): Promise<AdminSettings> {
@@ -47,6 +51,7 @@ export async function readAdminSettings(env: Env): Promise<AdminSettings> {
     notifyWebhook: (await getSetting(env, NOTIFY_WEBHOOK_SETTING)) || "",
     notifyEmail: (await getSetting(env, NOTIFY_EMAIL_SETTING)) || "",
     resendConfigured: !!(await getSetting(env, RESEND_KEY_SETTING)),
+    requireTwoStep: await twoStepRequired(env),
   };
 }
 
@@ -114,6 +119,7 @@ adminRoutes.get("/users", async (c) => {
   const users = await all(
     c.env.DB,
     `SELECT u.id, u.email, u.name, u.role, u.disabled, u.created, u.last_seen,
+       u.totp_secret IS NOT NULL AS two_step,
        COUNT(DISTINCT b.id) AS batches,
        COALESCE(SUM(t.cost), 0) AS spent,
        COUNT(t.id) AS images
@@ -130,6 +136,21 @@ adminRoutes.post("/users/disable", async (c) => {
   if (id === c.get("user").id) throw new StudioError("You cannot disable your own account.");
   await run(c.env.DB, "UPDATE users SET disabled = ? WHERE id = ?", disabled ? 1 : 0, id);
   if (disabled) await run(c.env.DB, "DELETE FROM sessions WHERE user_id = ?", id);
+  return c.json({ ok: true });
+});
+
+/** For a lost phone: turns an account's two-step verification off so the person can sign in again. */
+adminRoutes.post("/users/two-step/reset", async (c) => {
+  const { id } = z.object({ id: z.string() }).parse(await c.req.json());
+  await clearTwoStep(c.env, id);
+  // Every open sign-in of that account ends too, in case the phone was not simply lost.
+  if (id !== c.get("user").id) await run(c.env.DB, "DELETE FROM sessions WHERE user_id = ?", id);
+  await logEvent(c.env, {
+    kind: "auth.two-step",
+    actor: "user",
+    user: c.get("user").id,
+    data: { reset: id },
+  });
   return c.json({ ok: true });
 });
 
@@ -150,6 +171,7 @@ const settingsSchema = z.object({
   notifyWebhook: z.string().trim().max(500).optional(),
   notifyEmail: z.string().trim().max(500).optional(),
   resendApiKey: z.string().trim().max(200).optional(),
+  requireTwoStep: z.boolean().optional(),
 });
 
 adminRoutes.post("/settings", async (c) => {
@@ -177,6 +199,22 @@ adminRoutes.post("/settings", async (c) => {
   if (d.resendApiKey !== undefined) {
     if (d.resendApiKey) await setSetting(c.env, RESEND_KEY_SETTING, d.resendApiKey);
     else await deleteSetting(c.env, RESEND_KEY_SETTING);
+  }
+  if (d.requireTwoStep !== undefined) {
+    // An admin switches it on only from an account that already uses it, so nobody turns the
+    // requirement on without having been through the setup themselves.
+    if (d.requireTwoStep && !c.get("user").twoStep)
+      throw new StudioError(
+        "Turn two-step verification on for your own account first, then require it for everyone.",
+      );
+    if (d.requireTwoStep) await setSetting(c.env, REQUIRE_TWO_STEP_SETTING, "1");
+    else await deleteSetting(c.env, REQUIRE_TWO_STEP_SETTING);
+    await logEvent(c.env, {
+      kind: "auth.two-step",
+      actor: "user",
+      user: c.get("user").id,
+      data: { required: d.requireTwoStep },
+    });
   }
   return c.json({ ok: true, settings: await readAdminSettings(c.env) });
 });

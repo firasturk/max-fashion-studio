@@ -24,6 +24,8 @@ interface AdminUser {
   disabled: number;
   created: number;
   last_seen: number | null;
+  /** Two-step verification is on for this account. */
+  two_step: number;
   batches: number;
   images: number;
   spent: number;
@@ -58,6 +60,7 @@ interface AdminSettings {
   notifyWebhook: string;
   notifyEmail: string;
   resendConfigured: boolean;
+  requireTwoStep: boolean;
 }
 
 export default function AdminView({ me }: { me: string }) {
@@ -209,6 +212,40 @@ export default function AdminView({ me }: { me: string }) {
     }
   }
 
+  /** For a lost phone: the person signs in with the password alone and sets it up again. */
+  async function resetTwoStep(u: AdminUser) {
+    if (
+      !window.confirm(
+        `Turn two-step verification off for ${u.name}? Use this when they lost their phone. They are signed out everywhere and set it up again at their next sign-in.`,
+      )
+    )
+      return;
+    try {
+      await post("/api/admin/users/two-step/reset", { id: u.id });
+      toast.success(`${u.name} can sign in with the password and set it up again.`);
+      await load();
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  }
+
+  async function requireTwoStep(on: boolean) {
+    if (
+      on &&
+      !window.confirm(
+        "Require two-step verification for everyone? Anyone who has not set it up is asked to do so the next time they open the studio, before anything else.",
+      )
+    )
+      return;
+    try {
+      await post("/api/admin/settings", { requireTwoStep: on });
+      toast.success(on ? "Two-step verification is now required." : "No longer required.");
+      await load();
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  }
+
   async function role(u: AdminUser) {
     try {
       await post("/api/admin/users/role", {
@@ -249,7 +286,10 @@ export default function AdminView({ me }: { me: string }) {
                 <strong>{u.name}</strong>
                 <small>{u.email}</small>
               </span>
-              <span>{u.role}</span>
+              <span className="batches-name">
+                {u.role}
+                <small>{u.two_step ? "2-step on" : "2-step off"}</small>
+              </span>
               <span>{u.batches}</span>
               <span>{u.images}</span>
               <span>≈ ${(u.spent || 0).toFixed(2)}</span>
@@ -257,6 +297,15 @@ export default function AdminView({ me }: { me: string }) {
               <span className="footer-actions">
                 {u.id !== me && (
                   <>
+                    {!!u.two_step && (
+                      <button
+                        className="secondary"
+                        onClick={() => void resetTwoStep(u)}
+                        title="For a lost phone"
+                      >
+                        Reset 2-step
+                      </button>
+                    )}
                     <button className="secondary" onClick={() => void role(u)} title="Toggle admin">
                       {u.role === "admin" ? "Make member" : "Make admin"}
                     </button>
@@ -507,6 +556,21 @@ export default function AdminView({ me }: { me: string }) {
             />
             <small>Empty closes registration.</small>
           </label>
+          <div>
+            <span className="field-label">Two-step verification</span>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => void requireTwoStep(!settings?.requireTwoStep)}
+            >
+              {settings?.requireTwoStep ? "Stop requiring it" : "Require it for everyone"}
+            </button>
+            <small>
+              {settings?.requireTwoStep
+                ? "On: every account needs a code from the phone as well as the password."
+                : `Off: each person chooses. ${users.filter((u) => u.two_step).length} of ${users.length} accounts use it.`}
+            </small>
+          </div>
           <label>
             <span className="field-label">Ask before spending more than ($)</span>
             <input

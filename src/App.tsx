@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { get, setNewBuildHandler } from "./api";
+import { get, post, setNewBuildHandler } from "./api";
+import { TwoStepSetup } from "./auth/TwoStep";
 import { toast } from "sonner";
 import type { User } from "@shared/types";
 import AuthScreen from "./auth/AuthScreen";
@@ -34,6 +35,40 @@ export default function App() {
           setSession({ user, registrationOpen: session?.registrationOpen ?? false })
         }
       />
+    );
+  }
+  // The workspace requires two-step verification and this account has not set it up yet.
+  if (session.user.mustSetup) {
+    const user = session.user;
+    return (
+      <div className="auth-screen">
+        <div className="auth-card ts-card">
+          <h1>Set up two-step verification</h1>
+          <p className="quality-note">
+            This workspace asks everyone for a code from their phone as well as a password. It takes
+            about two minutes, once.
+          </p>
+          <TwoStepSetup
+            onDone={() =>
+              setSession({
+                user: { ...user, twoStep: true, mustSetup: false },
+                registrationOpen: session.registrationOpen,
+              })
+            }
+          />
+          <button
+            type="button"
+            className="text-button"
+            onClick={() =>
+              void post("/api/auth/logout").finally(() =>
+                setSession({ user: null, registrationOpen: session.registrationOpen }),
+              )
+            }
+          >
+            Sign out
+          </button>
+        </div>
+      </div>
     );
   }
   return (
