@@ -1,4 +1,11 @@
-import { type Config, cardsPerSource, FABRIC_CARD, isBaby, usesBuilder } from "./config";
+import {
+  type Config,
+  cardsPerSource,
+  FABRIC_CARD,
+  isBaby,
+  isFootwear,
+  usesBuilder,
+} from "./config";
 
 /**
  * Approximate list prices per generated image in USD (October 2026). Google and Higgsfield publish
@@ -57,6 +64,7 @@ export function referencesFor(c: Config, card: number, revision = false): number
   if (c.mode === "7") n += 1;
   if (c.mode === "9") n += 2; // background photo + pose photo
   if (isBaby(c.mode)) n += 2; // reference photo + a second photo of the outfit
+  if (isFootwear(c.mode)) n += card === 1 ? 1 : 2; // background, or outfit + model scene
   if (revision) n += 1;
   return n;
 }

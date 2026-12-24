@@ -14,7 +14,7 @@ import { concurrency, fansOut, googleWidth, vertexWidth, type ImageJob } from ".
 import { all, first, run, now, uuid } from "./db";
 import { makeThumb } from "./thumbs";
 import { HiggsfieldClient, downloadImage, type GenerationJob } from "./higgsfield";
-import { manualQA, reviewWithGoogle, reviewWithOpenAI } from "./review";
+import { manualQA, reviewWithGoogle, reviewWithOpenAI, type ReviewSubject } from "./review";
 import { estimateCost } from "@shared/pricing";
 import { notify } from "./notify";
 import {
@@ -66,6 +66,7 @@ import {
   FABRIC_CARD,
   backdropColors,
   isBaby,
+  isFootwear,
   isNoPrompt,
   type BabyGender,
   type BabyPose,
@@ -119,6 +120,18 @@ import {
   parseOutfitRead,
   type OutfitRead,
 } from "@shared/baby";
+import {
+  FLATLAY_CARD,
+  FOOT_LIBRARY_PATTERNS,
+  MAX_EXTRA_ANGLES,
+  buildFootwearPrompt,
+  footReadInstruction,
+  footReadSchema,
+  footReferenceKind,
+  parseFootRead,
+  parsePicks,
+  type FootReferenceKind,
+} from "@shared/footwear";
 import { productKey, shotNumber } from "@shared/naming";
 import { listSkills, resolveSkill } from "./skills";
 import { centeringApplies } from "@shared/prompts";
@@ -170,6 +183,8 @@ interface SourceRow {
   baby: number | null;
   /** AI Baby: boy or girl chosen for this product; null follows the batch. */
   gender: BabyGender | null;
+  /** Footwear: JSON FootPicks matched to this shoe. */
+  picks: string | null;
 }
 
 const SUBMIT_TIMEOUT_MS = 3 * 60 * 1000; // processing without a request id for this long = lost (page reload, dropped tick)
@@ -472,7 +487,13 @@ async function storeResultBytes(
     task.id,
   );
 
-  const fabric = task.card === FABRIC_CARD && !isBaby(config.mode);
+  const subject: ReviewSubject = isFootwear(config.mode)
+    ? task.card === FLATLAY_CARD
+      ? "shoes"
+      : "shoes-worn"
+    : task.card === FABRIC_CARD && !isBaby(config.mode)
+      ? "fabric"
+      : "garment";
   let qa: QA;
   const googleKey = (await resolveGoogleAuth(env)).auth;
   const openaiKey = googleKey ? null : (await resolveOpenAIKey(env)).key;
@@ -501,12 +522,12 @@ async function storeResultBytes(
       if (twin) identity = await objectBytes(env, twin.keys[0]);
       try {
         qa = googleKey
-          ? await reviewWithGoogle(googleKey, ref, result, fabric, identity)
-          : await reviewWithOpenAI(openaiKey!, ref, result, fabric, identity);
+          ? await reviewWithGoogle(googleKey, ref, result, subject, identity)
+          : await reviewWithOpenAI(openaiKey!, ref, result, subject, identity);
       } catch (e) {
         const oa = googleKey ? (await resolveOpenAIKey(env)).key : null;
         if (oa && googleUnavailable(e))
-          qa = await reviewWithOpenAI(oa, ref, result, fabric, identity);
+          qa = await reviewWithOpenAI(oa, ref, result, subject, identity);
         else throw e;
       }
     } catch (e) {
@@ -1522,7 +1543,11 @@ interface BabyPlan {
 }
 
 /** The other selected photos of the outfit this photo leads, in name order. */
-async function outfitParts(env: Env, config: Config, source: SourceRow): Promise<SourceRow[]> {
+async function outfitParts(
+  env: Env,
+  config: Pick<Config, "babyOutfit">,
+  source: SourceRow,
+): Promise<SourceRow[]> {
   const rows = await all<SourceRow>(
     env.DB,
     "SELECT * FROM sources WHERE batch = (SELECT batch FROM sources WHERE id = ?) AND role = 'part' ORDER BY name",
@@ -1530,6 +1555,30 @@ async function outfitParts(env: Env, config: Config, source: SourceRow): Promise
   );
   const key = outfitKey(source.name, config.babyOutfit);
   return rows.filter((r) => outfitKey(r.name, config.babyOutfit) === key && r.baby === source.baby);
+}
+
+/**
+ * What a footwear image is made from: the other photos of the shoe, then the references matched to
+ * it, in engine order. The flat lay takes the background, the model the outfit and the scene.
+ */
+async function footwearPlan(
+  env: Env,
+  task: Pick<TaskRow, "card">,
+  source: SourceRow,
+): Promise<{ parts: SourceRow[]; refs: string[]; shoe: string }> {
+  const picks = parsePicks(source.picks);
+  const refs = !picks ? [] : task.card === FLATLAY_CARD ? [picks.bg] : [picks.outfit, picks.scene];
+  if (!picks || !refs.every((id) => !!id))
+    throw new StudioError("Match the shoes with an outfit first, in the Match tab.", 428, true);
+  for (const id of refs)
+    if (!(await referenceExists(env, id!)))
+      throw new StudioError(
+        "A photo matched to these shoes was deleted from its library: choose another one in the Match tab.",
+        428,
+        true,
+      );
+  const parts = await outfitParts(env, { babyOutfit: "product" }, source);
+  return { parts: parts.slice(0, MAX_EXTRA_ANGLES), refs: refs as string[], shoe: picks.shoe };
 }
 
 type PackTask = TaskRow & {
@@ -1715,13 +1764,13 @@ function pickLeastUsed(items: { id: string }[], used: Map<string, number>): stri
   return pool[Math.floor(Math.random() * pool.length)].id;
 }
 
-export type ReferenceKind = "scene" | "pose" | "baby";
+export type ReferenceKind = "scene" | "pose" | "baby" | FootReferenceKind;
 
 /** How the photos of a library are read; null for the libraries the prompt builder looks at itself. */
 export function referenceKind(library: string): ReferenceKind | null {
   if (library === NP_POSES) return "pose";
   if (library === NP_BACKGROUNDS) return "scene";
-  return isBabyLibrary(library) ? "baby" : null;
+  return isBabyLibrary(library) ? "baby" : footReferenceKind(library);
 }
 
 /**
@@ -1750,13 +1799,18 @@ export async function referenceNotes(
   }
 }
 
-const READ_LIBRARIES = [NP_BACKGROUNDS, NP_POSES, ...BABY_LIBRARY_PATTERNS];
+const READ_LIBRARIES = [
+  NP_BACKGROUNDS,
+  NP_POSES,
+  ...BABY_LIBRARY_PATTERNS,
+  ...FOOT_LIBRARY_PATTERNS,
+];
 
 /** Stored in refs.notes when a photo could not be read twice, so the cron stops paying for it. */
 const UNREADABLE = "-";
 
 /**
- * Cron warm-up: reads a few No prompt and AI Baby references that have no notes yet (photos added before the
+ * Cron warm-up: reads a few No prompt, AI Baby and footwear references that have no notes yet (photos added before the
  * reads existed, or whose read failed at upload), so a batch never waits for them.
  */
 export async function readPendingReferences(env: Env, limit = 4): Promise<number> {
@@ -1841,6 +1895,11 @@ export async function runReferenceRead(
   if (kind === "baby")
     return parseBabyReference(
       await askVision(env, BABY_REFERENCE_INSTRUCTION, [image], BABY_REFERENCE_SCHEMA),
+    );
+  if (kind !== "scene" && kind !== "pose")
+    return parseFootRead(
+      kind,
+      await askVision(env, footReadInstruction(kind), [image], footReadSchema(kind)),
     );
   const instruction = kind === "scene" ? SCENE_READ_INSTRUCTION : POSE_READ_INSTRUCTION;
   const schema = kind === "scene" ? SCENE_SCHEMA : POSE_SCHEMA;
@@ -2041,6 +2100,27 @@ async function promptFor(
       room: roles.set ? "series" : plan.room ? "result" : undefined,
       revision: roles.revision,
     });
+  } else if (isFootwear(config.mode)) {
+    const { refs, shoe } = await footwearPlan(env, task, source);
+    // After a content checker refused the prompt, the retry leaves the written descriptions out.
+    const compact = /content check/i.test(task.error ?? "");
+    const flat = task.card === FLATLAY_CARD;
+    const notes = compact
+      ? []
+      : await Promise.all(
+          refs.map((id, i) =>
+            referenceNotes(env, id, flat ? "footbg" : i ? "footscene" : "footoutfit"),
+          ),
+        );
+    prompt = buildFootwearPrompt({
+      card: task.card,
+      photos: roles.outfit ?? 1,
+      shoe: compact ? undefined : shoe,
+      ...(flat ? { background: notes[0] } : { outfit: notes[0], scene: notes[1] }),
+      extra: config.prompt,
+      edit,
+      revision: roles.revision,
+    });
   } else if (SKILL_MODES.has(config.mode)) {
     const brief = await ensureBrief(env, batch, config, task, source);
     const stored = source.framing?.split("|") ?? [];
@@ -2173,6 +2253,12 @@ async function submitTask(
       roles.set = true;
     }
     imageUrls.push(await referenceEngineUrl(env, client, plan.ref));
+  }
+  if (isFootwear(config.mode)) {
+    const plan = await footwearPlan(env, task, source);
+    for (const s of plan.parts) imageUrls.push(await sourceEngineUrl(env, client, s));
+    roles.outfit = imageUrls.length;
+    for (const id of plan.refs) imageUrls.push(await referenceEngineUrl(env, client, id));
   }
   if (isNoPrompt(config.mode)) {
     const plan = await noPromptPlan(env, batch, task, source);
@@ -2383,6 +2469,12 @@ async function submitOpenAITask(
       roles.set = true;
     }
     images.push(await referenceBytes(env, plan.ref));
+  }
+  if (isFootwear(config.mode)) {
+    const plan = await footwearPlan(env, task, source);
+    for (const s of plan.parts) images.push(await sourceBytes(env, s));
+    roles.outfit = images.length;
+    for (const id of plan.refs) images.push(await referenceBytes(env, id));
   }
   if (isNoPrompt(config.mode)) {
     const plan = await noPromptPlan(env, batch, task, source);
@@ -2823,6 +2915,15 @@ async function collectReferenceKeys(
       roles.set = true;
     }
     keys.push(ref.key);
+  }
+  if (isFootwear(config.mode)) {
+    const plan = await footwearPlan(env, task, source);
+    keys.push(...plan.parts.map((s) => s.reference_key || s.key));
+    roles.outfit = keys.length;
+    for (const id of plan.refs)
+      keys.push(
+        (await first<{ key: string }>(env.DB, "SELECT key FROM refs WHERE id = ?", id))!.key,
+      );
   }
   if (isNoPrompt(config.mode)) {
     const plan = await noPromptPlan(env, batch, task, source);

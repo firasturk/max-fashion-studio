@@ -1,5 +1,13 @@
 import type { Config } from "./config";
-import { DEFAULT_PROMPT, FABRIC_CARD, FIDELITY, SCENES, backdropColors, isBaby } from "./config";
+import {
+  DEFAULT_PROMPT,
+  FABRIC_CARD,
+  FIDELITY,
+  SCENES,
+  backdropColors,
+  isBaby,
+  isFootwear,
+} from "./config";
 import { colourLabel } from "./colours";
 import { TWIN_AVOID, twinRule } from "./models";
 
@@ -13,6 +21,7 @@ export const MODE_PROMPTS: Record<Config["mode"], string> = {
   "6": "Product packshot recolour: change ONLY the background colour of the attached product photo. The product (garment, mannequin or model, and everything on it) must stay pixel-identical: same position, scale, crop, pose, colours, print, texture, folds and edges. Do not retouch, restyle, move, crop or re-light the product.",
   "9": "No prompt: the model from the attached photo is placed in the attached background photo and takes the pose of the attached pose photo; the fixed rules do the rest.",
   "10": "AI Baby: an AI-generated baby wears the outfit from the flat lay photos. The pose, the place and the look follow a photo from the reference libraries. The prompt is completed when the image is generated.",
+  "11": "Footwear: image 1 is the same footwear as a flat lay in a lifestyle setting, image 2 is a model from the waist down wearing it with the matched outfit. The prompt is completed when the image is generated.",
   "4": "Replace ONLY the background of the existing real model photograph. Preserve the model's face, body, pose, hair, hands, framing and every visible garment detail pixel for pixel. Do not redesign, recolour, retouch or move the model or garment. Match lighting and perspective of the new background to the subject.",
 };
 
@@ -85,13 +94,20 @@ export function sceneFor(_c: Config, card: number): string {
  * composes its own frame and centres the model.
  */
 export function centeringApplies(c: Config, card: number): boolean {
-  return c.center && (card !== FABRIC_CARD || isBaby(c.mode)) && c.mode !== "4" && c.mode !== "6";
+  return (
+    c.center &&
+    (card !== FABRIC_CARD || isBaby(c.mode)) &&
+    c.mode !== "4" &&
+    c.mode !== "6" &&
+    !isFootwear(c.mode)
+  );
 }
 
 /** Build the full generation prompt for one card. Deterministic so it can be stored and audited. */
 export function buildPrompt(c: Config, card: number, edit = "", images: PromptImages = {}): string {
   // Written by buildBabyPrompt once the photos of the outfit and the reference are known.
-  if (isBaby(c.mode)) return MODE_PROMPTS[c.mode];
+  // Written by buildFootwearPrompt too.
+  if (isBaby(c.mode) || isFootwear(c.mode)) return MODE_PROMPTS[c.mode];
   const fidelity = `Product fidelity: preserve ${FIDELITY}. Preserve colour, seams, logo, buttons, silhouette, hem and fit exactly. No added text or watermarks. The original photo is the source of truth.`;
   const parts: string[] = [MODE_PROMPTS[c.mode], `Source type: ${c.input}.`];
 

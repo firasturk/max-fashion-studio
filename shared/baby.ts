@@ -11,6 +11,7 @@ import {
   type Config,
   cardsPerSource,
   isBaby,
+  isFootwear,
 } from "./config";
 import { productId, productKey } from "./naming";
 import { sanitizeChildPrompt } from "./safety";
@@ -187,6 +188,10 @@ export function placePicked(photos: Picked[], by: BabyGrouping | undefined): Out
 
 /** How many AI images the selected photos will give. */
 export function expectedImages(c: Config, photos: Picked[]): number {
+  if (isFootwear(c.mode))
+    return (
+      placePicked(photos, "product").filter((p) => p.role === "lead").length * cardsPerSource(c)
+    );
   if (!isBaby(c.mode)) return photos.filter((p) => p.role === "lead").length * cardsPerSource(c);
   return placePicked(photos, c.babyOutfit)
     .filter((p) => p.role === "lead")

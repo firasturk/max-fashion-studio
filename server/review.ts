@@ -36,7 +36,20 @@ export function manualQA(
   return { found: false, count: 0, box: [], productConcern: false, notes, automated: false };
 }
 
-function instruction(fabric: boolean, identity: boolean): string {
+/** What the result shows, and so what the review looks for. */
+export type ReviewSubject = "garment" | "fabric" | "shoes" | "shoes-worn";
+
+const isShoes = (s: ReviewSubject) => s === "shoes" || s === "shoes-worn";
+/** Images without a person to centre, or whose crop shows only part of one. */
+const uncentred = (s: ReviewSubject) => s === "fabric" || isShoes(s);
+
+function shoeInstruction(worn: boolean): string {
+  return `Image 1: the original shoes. Image 2: the result to assess, ${worn ? "a model from the waist down wearing exactly these shoes" : "a lifestyle photo of exactly these shoes without a person"}. The background, position, viewing angle and light may differ; the shoes themselves may not. Return JSON: found (boolean, a person or part of a person is visible in the result), count (people), box [ymin,xmin,ymax,xmax] of the person normalised 0..1000 (use [0,0,0,0] when none), productConcern (true if the shoes differ from image 1 in shape, colour, material, straps, laces, stitching, sole, heel height, hardware or branding, if a shoe is cropped, hidden, missing or duplicated, ${worn ? "if a face is visible, or if feet or legs look wrong" : "or if a person, foot or hand appears"}), sameFace (always true), notes (one short sentence naming what differs).`;
+}
+
+function instruction(subject: ReviewSubject, identity: boolean): string {
+  if (isShoes(subject)) return shoeInstruction(subject === "shoes-worn");
+  const fabric = subject === "fabric";
   const images = identity
     ? "Image 1: original garment. Image 2: identity reference (the face the model in the result must have; it may be a sheet with several views of that one person). Image 3: the result to assess."
     : "Image 1: original garment. Image 2: the result to assess.";
@@ -48,7 +61,7 @@ function instruction(fabric: boolean, identity: boolean): string {
   );
 }
 
-function finish(q: Omit<QA, "automated">, fabric: boolean): QA {
+export function finish(q: Omit<QA, "automated">, subject: ReviewSubject): QA {
   const badBox =
     !Array.isArray(q.box) ||
     q.box.length !== 4 ||
@@ -59,7 +72,7 @@ function finish(q: Omit<QA, "automated">, fabric: boolean): QA {
   return {
     ...q,
     offset,
-    centered: fabric || (q.found && q.count === 1 && offset <= 1),
+    centered: uncentred(subject) || (q.found && q.count === 1 && offset <= 1),
     automated: true,
   };
 }
@@ -68,7 +81,7 @@ export async function reviewWithGoogle(
   auth: GoogleAuth | string,
   source: ImageBytes,
   result: ImageBytes,
-  fabric: boolean,
+  subject: ReviewSubject,
   identity?: ImageBytes,
   fetchImpl: typeof fetch = fetch,
 ): Promise<QA> {
@@ -76,16 +89,16 @@ export async function reviewWithGoogle(
     const images = [source, ...(identity ? [identity] : []), result];
     const text = await vertexText(
       auth.vertex,
-      instruction(fabric, !!identity),
+      instruction(subject, !!identity),
       images,
       SCHEMA,
       fetchImpl,
     );
-    return finish(JSON.parse(text) as Omit<QA, "automated">, fabric);
+    return finish(JSON.parse(text) as Omit<QA, "automated">, subject);
   }
   const key = typeof auth === "string" ? auth : auth.key;
   const input: unknown[] = [
-    { type: "text", text: instruction(fabric, !!identity) },
+    { type: "text", text: instruction(subject, !!identity) },
     { type: "image", mime_type: source.mime, data: toBase64(source.bytes) },
   ];
   if (identity)
@@ -123,7 +136,7 @@ export async function reviewWithGoogle(
         .filter((b) => b.type === "text")
         .map((b) => b.text ?? "")
         .join("");
-    return finish(JSON.parse(text) as Omit<QA, "automated">, fabric);
+    return finish(JSON.parse(text) as Omit<QA, "automated">, subject);
   }
   throw last ?? new StudioError("No review model available.", 502);
 }
@@ -132,12 +145,12 @@ export async function reviewWithOpenAI(
   key: string,
   source: ImageBytes,
   result: ImageBytes,
-  fabric: boolean,
+  subject: ReviewSubject,
   identity?: ImageBytes,
   fetchImpl: typeof fetch = fetch,
 ): Promise<QA> {
   const content: unknown[] = [
-    { type: "text", text: instruction(fabric, !!identity) },
+    { type: "text", text: instruction(subject, !!identity) },
     {
       type: "image_url",
       image_url: { url: `data:${source.mime};base64,${toBase64(source.bytes)}`, detail: "low" },
@@ -168,5 +181,5 @@ export async function reviewWithOpenAI(
     .trim()
     .replace(/^```(?:json)?/i, "")
     .replace(/```$/, "");
-  return finish(JSON.parse(text) as Omit<QA, "automated">, fabric);
+  return finish(JSON.parse(text) as Omit<QA, "automated">, subject);
 }

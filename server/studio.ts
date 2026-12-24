@@ -105,6 +105,8 @@ import {
   MODES,
   createsTasks,
   isBaby,
+  isFootwear,
+  usesFlatLays,
   type Config,
   validateConfig,
   NP_POSES,
@@ -123,7 +125,15 @@ import {
   parsePhotoSort,
   isBabyLibrary,
 } from "@shared/baby";
-import { createCollection, deleteCollection, listCollections, renameCollection } from "./baby";
+import {
+  BABY_COLLECTIONS,
+  FOOT_CATEGORIES,
+  createCollection,
+  deleteCollection,
+  listCollections,
+  renameCollection,
+} from "./collections";
+import { changePick, checkMatched, livePicks, matchShoes } from "./footwear";
 import { syncTracker, trackerView } from "./tracker";
 import {
   approveFolder,
@@ -181,7 +191,7 @@ async function batchPayload(env: Env, b: BatchRow) {
   const [sources, tasks] = await Promise.all([
     all<Source>(
       env.DB,
-      "SELECT id, name, mime, size, role, created, skill, baby, gender FROM sources WHERE batch = ? ORDER BY name",
+      "SELECT id, name, mime, size, role, created, skill, baby, gender, picks FROM sources WHERE batch = ? ORDER BY name",
       b.id,
     ),
     all<Task>(
@@ -194,7 +204,7 @@ async function batchPayload(env: Env, b: BatchRow) {
   for (const t of tasks) if (t.status === ("finalizing" as string)) t.status = "processing";
   const { owner: _owner, ...batch } = b;
   void _owner;
-  return { batch, sources, tasks };
+  return { batch, sources: await livePicks(env, sources), tasks };
 }
 
 /** Browser events: clicks and decisions, up to 200 per call. Never fails the page. */
@@ -1171,25 +1181,83 @@ studioRoutes.post("/baby-sort", async (c) => {
   return c.json({ sort: parsePhotoSort(answer, photos.length) });
 });
 
-/* AI Baby: special collections of reference photos. */
+/* AI Baby special collections and footwear categories: named sets of reference photos. */
 const collectionName = z.object({ name: z.string().trim().min(1).max(60) });
 
-studioRoutes.get("/baby-collections", async (c) =>
-  c.json({ collections: await listCollections(c.env) }),
-);
+for (const [path, kind] of [
+  ["/baby-collections", BABY_COLLECTIONS],
+  ["/footwear-categories", FOOT_CATEGORIES],
+] as const) {
+  studioRoutes.get(path, async (c) => c.json({ collections: await listCollections(c.env, kind) }));
 
-studioRoutes.post("/baby-collections", async (c) =>
-  c.json(await createCollection(c.env, (await body(c, collectionName)).name)),
-);
+  studioRoutes.post(path, async (c) =>
+    c.json(await createCollection(c.env, kind, (await body(c, collectionName)).name)),
+  );
 
-studioRoutes.put("/baby-collections/:id", async (c) => {
-  const { name } = await body(c, collectionName);
-  return c.json({ collections: await renameCollection(c.env, c.req.param("id"), name) });
+  studioRoutes.put(`${path}/:id`, async (c) => {
+    const { name } = await body(c, collectionName);
+    return c.json({
+      collections: await renameCollection(c.env, kind, c.req.param("id") ?? "", name),
+    });
+  });
+
+  studioRoutes.delete(`${path}/:id`, async (c) =>
+    c.json({ collections: await deleteCollection(c.env, kind, c.req.param("id") ?? "") }),
+  );
+}
+
+/** A footwear batch whose choices may change now. */
+async function footwearBatch(env: Env, user: User, id: string) {
+  const b = await ownedBatch(env, user, id);
+  const config = JSON.parse(b.config) as Config;
+  if (!isFootwear(config.mode)) throw new StudioError("This is not a footwear batch.");
+  const busy = await first(
+    env.DB,
+    "SELECT id FROM tasks WHERE batch = ? AND status IN ('processing','finalizing') LIMIT 1",
+    b.id,
+  );
+  if (b.state === "running" || busy)
+    throw new StudioError(
+      "Wait until the batch has finished, or pause it, before changing the match.",
+      409,
+    );
+  return { b, config };
+}
+
+/** Footwear: the AI chooses the outfit, model scene and background of the next few shoes, or of `ids`. */
+studioRoutes.post("/footwear/match", async (c) => {
+  const { batch, ids, category } = await body(
+    c,
+    z.object({
+      batch: z.string().min(1),
+      ids: z.array(z.string()).min(1).max(4).optional(),
+      /** For these shoes only; null goes back to the category of the batch. */
+      category: z
+        .string()
+        .regex(/^c[0-9a-f]{8}$/)
+        .nullable()
+        .optional(),
+    }),
+  );
+  const { b, config } = await footwearBatch(c.env, c.get("user"), batch);
+  await matchShoes(c.env, b.id, config, { ids, category: ids ? category : undefined });
+  return c.json(await batchPayload(c.env, b));
 });
 
-studioRoutes.delete("/baby-collections/:id", async (c) =>
-  c.json({ collections: await deleteCollection(c.env, c.req.param("id")) }),
-);
+studioRoutes.post("/footwear/pick", async (c) => {
+  const { batch, id, what, ref } = await body(
+    c,
+    z.object({
+      batch: z.string().min(1),
+      id: z.string().min(1),
+      what: z.enum(["outfit", "scene", "bg"]),
+      ref: z.string().min(1).max(80),
+    }),
+  );
+  const { b } = await footwearBatch(c.env, c.get("user"), batch);
+  await changePick(c.env, b.id, id, what, ref);
+  return c.json(await batchPayload(c.env, b));
+});
 
 /** Looping hero video for the studio page (admin-uploaded, stored in R2). Supports byte ranges. */
 studioRoutes.get("/hero", async (c) => {
@@ -1906,7 +1974,11 @@ studioRoutes.post("/upload", async (c) => {
 
   const sent = form.get("role");
   const role =
-    sent === "supporting" ? "supporting" : sent === "part" && isBaby(config.mode) ? "part" : "lead";
+    sent === "supporting"
+      ? "supporting"
+      : sent === "part" && usesFlatLays(config.mode)
+        ? "part"
+        : "lead";
   const baby = isBaby(config.mode) ? Number(form.get("baby")) : 0;
   const gender = isBaby(config.mode) ? BABY_GENDERS.find((g) => g === form.get("gender")) : null;
   const id = uuid();
@@ -2028,9 +2100,16 @@ async function body<T extends z.ZodTypeAny>(
   return parsed.data;
 }
 
+/** Footwear: nothing is generated while a pair of shoes has no outfit, scene or background. */
+async function requireMatch(env: Env, b: BatchRow) {
+  const config = JSON.parse(b.config) as Config;
+  if (isFootwear(config.mode)) await checkMatched(env, b.id, config);
+}
+
 studioRoutes.post("/start", async (c) => {
   const { batch } = await body(c, batchRef);
   const b = await ownedBatch(c.env, c.get("user"), batch);
+  await requireMatch(c.env, b);
   if (
     !(await engineConfigured(c.env)) &&
     !(await resolveGoogleKey(c.env)).key &&
@@ -2095,6 +2174,7 @@ studioRoutes.post("/tick", async (c) => {
 studioRoutes.post("/retry", async (c) => {
   const { batch } = await body(c, batchRef);
   const b = await ownedBatch(c.env, c.get("user"), batch);
+  await requireMatch(c.env, b);
   await run(
     c.env.DB,
     // A failed image gets a freshly written prompt on retry (the cached brief may be what was refused).
@@ -2277,6 +2357,7 @@ studioRoutes.delete("/presets", async (c) => {
 studioRoutes.post("/task/retry", async (c) => {
   const { batch, id } = await body(c, taskRef);
   const b = await ownedBatch(c.env, c.get("user"), batch);
+  await requireMatch(c.env, b);
   const changed = await run(
     c.env.DB,
     "UPDATE tasks SET status = 'queued', error = NULL, brief = NULL, attempts = 0, updated = ? WHERE id = ? AND batch = ? AND status = 'failed'",

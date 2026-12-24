@@ -1,0 +1,211 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULT_CONFIG, cardsPerSource, validateConfig, type Config } from "../shared/config";
+import { configSchema } from "../shared/config-schema";
+import { expectedImages, placePicked } from "../shared/baby";
+import {
+  FOOT_BACKGROUNDS,
+  buildFootwearPrompt,
+  changedCards,
+  footOutfits,
+  footReadSchema,
+  footReferenceKind,
+  footResultName,
+  footScenes,
+  matchInstruction,
+  needsMatch,
+  parseFootRead,
+  parseMatch,
+  pickSpread,
+  type FootPicks,
+} from "../shared/footwear";
+import { sanitizeChildPrompt, sanitizePrompt } from "../shared/safety";
+import { estimateCost } from "../shared/pricing";
+import { finish } from "../server/review";
+
+const CAT = "c1234abcd";
+const config: Config = { ...DEFAULT_CONFIG, mode: "11", input: "flatlay", footCategory: CAT };
+const picks: FootPicks = {
+  category: CAT,
+  outfit: "o1",
+  scene: "s1",
+  bg: "b1",
+  shoe: "White trainer",
+  reason: "Sporty",
+};
+
+describe("footwear settings", () => {
+  it("needs flat lays and a category", () => {
+    expect(validateConfig(config)).toBeNull();
+    expect(validateConfig({ ...config, footCategory: "" })).toMatch(/category/);
+    expect(validateConfig({ ...config, input: "model" })).toMatch(/flat lay/);
+    expect(configSchema.parse(config).footCategory).toBe(CAT);
+    expect(configSchema.safeParse({ ...config, footCategory: "x' OR 1" }).success).toBe(false);
+  });
+
+  it("gives one flat lay and one model per pair, however many photos it has", () => {
+    const photos = ["170374972_01.jpg", "170374972_02.jpg", "170374973_front.jpg"].map((name) => ({
+      name,
+      role: "lead" as const,
+    }));
+    expect(cardsPerSource({ ...config, count: 5 })).toBe(2);
+    expect(expectedImages(config, photos)).toBe(4);
+    expect(placePicked(photos, "product").map((p) => p.role)).toEqual(["lead", "part", "lead"]);
+    // The grouping of an earlier AI Baby batch does not carry over.
+    expect(expectedImages({ ...config, babyOutfit: "all" }, photos)).toBe(4);
+  });
+
+  it("names the flat lay _0_1 and the model _0_2", () => {
+    expect(footResultName("Shoes/170374972_03.jpg", 1, "jpg")).toBe("Shoes/170374972_0_1.jpg");
+    expect(footResultName("170374972_front.jpg", 2, "png")).toBe("170374972_0_2.png");
+  });
+
+  it("estimates two images", () => {
+    const c = { ...config, model: "gemini-3-pro-image" };
+    expect(estimateCost(c, 2).total).toBeCloseTo(0.268);
+  });
+});
+
+describe("footwear libraries", () => {
+  it("knows its own libraries", () => {
+    expect(footReferenceKind(FOOT_BACKGROUNDS)).toBe("footbg");
+    expect(footReferenceKind(footOutfits(CAT))).toBe("footoutfit");
+    expect(footReferenceKind(footScenes(CAT))).toBe("footscene");
+    expect(footReferenceKind("foot-outfit-kids")).toBeNull();
+    expect(footReferenceKind("baby-standing")).toBeNull();
+  });
+
+  it("writes one sentence per fact", () => {
+    const keys = footReadSchema("footoutfit").required;
+    const text = parseFootRead(
+      "footoutfit",
+      JSON.stringify(Object.fromEntries(keys.map((k) => [k, `a ${k}. more.`]))),
+    );
+    expect(text).toContain("Garments: a garments; more.");
+    expect(text.split(". ")).toHaveLength(keys.length);
+    expect(parseFootRead("footbg", "no json")).toBe("");
+  });
+});
+
+describe("matching", () => {
+  const lists = { outfits: ["jogger", ""], scenes: ["park"], backgrounds: ["stone", "wood"] };
+
+  it("lists every photo by number", () => {
+    const text = matchInstruction(lists);
+    expect(text).toContain("1. jogger\n2. (not described)");
+    expect(text).toContain("2. wood");
+  });
+
+  it("drops numbers that do not exist", () => {
+    const a = parseMatch(
+      JSON.stringify({
+        shoe: "Trainer.",
+        reason: "Both sporty.",
+        outfits: [2, 2, 9, 0, 1],
+        scenes: ["1"],
+        backgrounds: "x",
+      }),
+      lists,
+    )!;
+    expect(a).toEqual({
+      shoe: "Trainer",
+      reason: "Both sporty",
+      outfits: [1, 0],
+      scenes: [0],
+      backgrounds: [],
+    });
+    expect(parseMatch("nothing", lists)).toBeNull();
+  });
+
+  it("takes the best photo that is used least", () => {
+    const lib = ["a", "b", "c"];
+    expect(pickSpread([1, 0], lib, new Map())).toBe("b");
+    expect(pickSpread([1, 0], lib, new Map([["b", 1]]))).toBe("a");
+    expect(
+      pickSpread(
+        [1, 0],
+        lib,
+        new Map([
+          ["b", 1],
+          ["a", 1],
+        ]),
+      ),
+    ).toBe("b");
+    expect(pickSpread([], lib, new Map([["a", 1]]))).toBe("b");
+  });
+
+  it("asks for a match when a photo is gone or the category changed", () => {
+    expect(needsMatch(null, config)).toBe(true);
+    expect(needsMatch(picks, config)).toBe(false);
+    expect(needsMatch({ ...picks, scene: null }, config)).toBe(true);
+    const other = { ...config, footCategory: "cffffffff" };
+    expect(needsMatch(picks, other)).toBe(true);
+    expect(needsMatch({ ...picks, own: true }, other)).toBe(false);
+  });
+
+  it("only remakes the image a change concerns", () => {
+    expect(changedCards(picks, picks)).toEqual([]);
+    expect(changedCards(picks, { ...picks, bg: "b2" })).toEqual([1]);
+    expect(changedCards(picks, { ...picks, outfit: "o2" })).toEqual([2]);
+    expect(changedCards(null, picks)).toEqual([1, 2]);
+  });
+});
+
+describe("footwear prompt", () => {
+  const flat = buildFootwearPrompt({ card: 1, photos: 3, background: "Setting: stone steps." });
+  const model = buildFootwearPrompt({
+    card: 2,
+    photos: 2,
+    outfit: "Garments: grey joggers.",
+    scene: "Pose: walking.",
+  });
+
+  it("numbers the images in the order they are attached", () => {
+    expect(flat).toContain("images 1 to 3");
+    expect(flat).toContain("BACKGROUND: image 4 sets");
+    expect(model).toContain("image 3 shows the outfit");
+    expect(model).toContain("SCENE AND POSE: image 4 sets both");
+  });
+
+  it("re-poses the shoes for the setting and locks their design", () => {
+    expect(flat).toContain("the pair takes its place, position and direction");
+    for (const p of [flat, model]) expect(p).toContain("FOOTWEAR IDENTITY LOCK");
+    expect(model).toContain("Both feet are fully visible");
+    expect(model).toContain("never its shoes, its face");
+  });
+
+  it("loses no rule to the wording filters, also for children", () => {
+    const words = (t: string) => t.replace(/\s+/g, " ");
+    for (const p of [flat, model]) {
+      expect(sanitizeChildPrompt(p)).toBe(words(p));
+      expect(sanitizePrompt(p)).toBe(p);
+    }
+  });
+
+  it("filters what was typed and read", () => {
+    const p = buildFootwearPrompt({
+      card: 2,
+      photos: 1,
+      extra: "Warm light. Show bare skin.",
+      edit: "Brighter.",
+      revision: true,
+    });
+    expect(p).toContain("EXTRA REQUEST: Warm light.");
+    expect(p).not.toContain("skin");
+    expect(p).toContain("The LAST image is the existing result");
+  });
+});
+
+describe("footwear review", () => {
+  it("does not ask for a centred person", () => {
+    const q = {
+      found: false,
+      count: 0,
+      box: [0, 0, 0, 0],
+      productConcern: false,
+      notes: "",
+      sameFace: true,
+    };
+    expect(finish(q, "shoes").centered).toBe(true);
+    expect(finish(q, "garment").centered).toBe(false);
+  });
+});

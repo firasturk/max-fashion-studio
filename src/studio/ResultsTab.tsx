@@ -32,6 +32,7 @@ function cardLabel(mode: string, card: number): string {
   if (mode === "7") return `Direction ${card}`;
   if (mode === "9") return `No prompt ${card}`;
   if (mode === "10") return `AI Baby ${card}`;
+  if (mode === "11") return card === 1 ? "Flat lay" : "Model";
   if (mode === "6") return `Colour ${card}`;
   return `Lifestyle ${card}`;
 }

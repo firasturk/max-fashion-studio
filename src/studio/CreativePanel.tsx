@@ -1,5 +1,6 @@
 import { lazyScreen } from "@/lib/lazy";
 import { BABY_POSE_LABEL, babyLibrary, babyPoses } from "@shared/baby";
+import { FOOT_BACKGROUNDS, footOutfits, footScenes } from "@shared/footwear";
 import {
   Bookmark,
   Check,
@@ -17,7 +18,7 @@ import { toast } from "sonner";
 import { del, get, post } from "@/api";
 import { Switch } from "@/components/ui/switch";
 import Picker from "./Picker";
-import BabyCollections from "./BabyCollections";
+import CollectionPicker, { BABY_TEXTS, FOOTWEAR_TEXTS } from "./CollectionPicker";
 const SkillDialog = lazyScreen(() => import("./SkillDialog"));
 import { ChevronDown, Plus, RotateCcw, Star } from "lucide-react";
 const ReferenceLibrary = lazyScreen(() => import("./ReferenceLibrary"));
@@ -40,6 +41,8 @@ import {
   BABY_POSES,
   type BabyGender,
   isBaby,
+  isFootwear,
+  usesFlatLays,
 } from "@shared/config";
 import { HAIR_STYLES, hairLabel, type ModelInfo } from "@shared/models";
 import type { EngineModel, LookInfo, Preset, SkillInfo, MoodBoardInfo } from "@shared/types";
@@ -294,8 +297,10 @@ export default function CreativePanel({
   const modelItems = enabled.length ? enabled.map((m) => m.slug) : [config.model || defaultModel];
   const modelLabel = (slug: string) => models.find((m) => m.slug === slug)?.name ?? slug;
   const babyMode = isBaby(config.mode);
+  const footwear = isFootwear(config.mode);
+  const flatLays = usesFlatLays(config.mode);
   const poses = babyPoses(config);
-  const realModelOnly = config.mode !== "1" && config.mode !== "6" && !babyMode;
+  const realModelOnly = config.mode !== "1" && config.mode !== "6" && !flatLays;
 
   return (
     <aside className="config-panel">
@@ -436,8 +441,8 @@ export default function CreativePanel({
       <Picker
         value={config.input}
         label="Source type"
-        disabled={locked || realModelOnly || babyMode}
-        items={babyMode ? ["flatlay"] : realModelOnly ? ["model"] : INPUT_TYPES}
+        disabled={locked || realModelOnly || flatLays}
+        items={flatLays ? ["flatlay"] : realModelOnly ? ["model"] : INPUT_TYPES}
         onChange={(v) => onChange({ input: v as Config["input"] })}
       />
 
@@ -461,7 +466,7 @@ export default function CreativePanel({
         </>
       )}
 
-      {config.mode !== "1" && config.mode !== "6" && (
+      {config.mode !== "1" && config.mode !== "6" && !footwear && (
         <>
           <label className="field-label">
             {config.mode === "4"
@@ -835,7 +840,8 @@ export default function CreativePanel({
                   .join(" and ")} only. Choose ${poses.length} for one of each.`
               : "Images take the poses in turn. A library without photos is left out."}
           </div>
-          <BabyCollections
+          <CollectionPicker
+            texts={BABY_TEXTS}
             value={config.babyCollection ?? ""}
             locked={locked}
             onChange={(babyCollection) => onChange({ babyCollection })}
@@ -857,6 +863,45 @@ export default function CreativePanel({
           </Suspense>
         </>
       )}
+      {footwear && (
+        <>
+          <CollectionPicker
+            texts={FOOTWEAR_TEXTS}
+            value={config.footCategory ?? ""}
+            locked={locked}
+            onChange={(footCategory) => onChange({ footCategory })}
+          />
+          <div className="prompt-tip">
+            Each pair of shoes gives two images: the flat lay in a lifestyle setting, named{" "}
+            <b>_0_1</b>, and the model from the waist down, named <b>_0_2</b>. After Save batch, the
+            studio matches each pair and shows its choice in the Match tab.
+          </div>
+          <Suspense fallback={null}>
+            {config.footCategory && (
+              <>
+                <ReferenceLibrary
+                  key={footOutfits(config.footCategory)}
+                  skill={footOutfits(config.footCategory)}
+                  title="Outfits for this category"
+                  hint="Worn by a person or laid flat. Only the clothes are used: faces, shoes and backgrounds are ignored."
+                />
+                <ReferenceLibrary
+                  key={footScenes(config.footCategory)}
+                  skill={footScenes(config.footCategory)}
+                  title="Model scenes for this category"
+                  hint="Background and pose are both taken from the same photo. Clothes, shoes and faces are ignored, so choose photos that show the legs and feet."
+                />
+              </>
+            )}
+            <ReferenceLibrary
+              key={FOOT_BACKGROUNDS}
+              skill={FOOT_BACKGROUNDS}
+              title="Flat lay backgrounds, for all categories"
+              hint="The shoes are placed to fit the photo. A product in the photo only shows how the shoes are placed."
+            />
+          </Suspense>
+        </>
+      )}
       {config.mode !== "9" && (
         <>
           <div className="field-row">
@@ -865,7 +910,7 @@ export default function CreativePanel({
                 ? "Background direction"
                 : config.mode === "6"
                   ? "Extra instructions (optional)"
-                  : isSkillCampaign(config.mode) || babyMode
+                  : isSkillCampaign(config.mode) || flatLays
                     ? "Extra requests for this skill (optional)"
                     : config.mode === "7"
                       ? "Extra direction for this batch (optional)"
@@ -892,7 +937,7 @@ export default function CreativePanel({
               <button
                 className="text-button"
                 disabled={locked}
-                onClick={() => onChange({ prompt: babyMode ? "" : DEFAULT_PROMPT })}
+                onClick={() => onChange({ prompt: flatLays ? "" : DEFAULT_PROMPT })}
               >
                 Reset
               </button>
@@ -906,7 +951,7 @@ export default function CreativePanel({
             onChange={(e) => onChange({ prompt: e.target.value })}
           />
           {!isSkillCampaign(config.mode) &&
-            !babyMode &&
+            !flatLays &&
             config.mode !== "6" &&
             config.mode !== "7" && (
               <div className="prompt-tip">
@@ -964,7 +1009,7 @@ export default function CreativePanel({
             />
           </div>
         )}
-        {config.mode !== "4" && config.mode !== "6" && (
+        {config.mode !== "4" && config.mode !== "6" && !footwear && (
           <>
             <div className="centering">
               <ScanLine size={21} />
@@ -1044,8 +1089,14 @@ export default function CreativePanel({
           <div>
             Product ID + <b>_0_</b> + image number
             <span>
-              Example: 168761402_01.jpg → 168761402_0_1.{config.output}, 168761402_02.jpg →
-              168761402_0_2.{config.output}
+              {footwear ? (
+                "168761402_0_1 is the flat lay, 168761402_0_2 is the model"
+              ) : (
+                <>
+                  Example: 168761402_01.jpg → 168761402_0_1.{config.output}, 168761402_02.jpg →
+                  168761402_0_2.{config.output}
+                </>
+              )}
             </span>
           </div>
         </div>

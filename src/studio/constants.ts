@@ -1,6 +1,7 @@
 import {
   Baby,
   Camera,
+  Footprints,
   Layers,
   PaintBucket,
   PenLine,
@@ -13,7 +14,7 @@ import {
 } from "lucide-react";
 
 export interface ModeInfo {
-  id: "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10";
+  id: "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "11";
   title: string;
   caption: string;
   icon: LucideIcon;
@@ -114,6 +115,16 @@ export const BABY_MODE_INFO: ModeInfo = {
     "From flat lay photos without a model: an AI-generated baby, 12 to 18 months, wears the outfit. Select as many photos per outfit as you like. The pose, background and look follow your Standing, Seated and Lying reference libraries. A missing top or bottom is completed with a very basic one.",
 };
 MODES.push(BABY_MODE_INFO);
+
+export const FOOTWEAR_MODE_INFO: ModeInfo = {
+  id: "11",
+  title: "Footwear",
+  caption: "Lifestyle flat lay + model",
+  icon: Footprints,
+  detail:
+    "From flat lay photos of shoes: the same shoes in a lifestyle setting, and a model from the waist down wearing them. The studio matches each pair with an outfit, a model scene and a background from your libraries, and you can change every choice before anything is generated.",
+};
+MODES.push(FOOTWEAR_MODE_INFO);
 
 export const STATUS_LABEL: Record<string, string> = {
   queued: "Queued",

@@ -1,4 +1,4 @@
-export const MODES = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"] as const;
+export const MODES = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"] as const;
 export const MARKETS = ["auto", "arab", "european", "mixed"] as const;
 export const INPUT_TYPES = ["model", "mannequin", "flatlay"] as const;
 export const RATIOS = ["2:3", "3:4", "4:5", "1:1"] as const;
@@ -30,6 +30,15 @@ export const NP_POSES = "np-pose";
 export const BABY_MODE = "10";
 export function isBaby(mode: string): boolean {
   return mode === BABY_MODE;
+}
+/** Footwear: flat lay photos of shoes give a lifestyle flat lay and a model shot (see shared/footwear.ts). */
+export const FOOTWEAR_MODE = "11";
+export function isFootwear(mode: string): boolean {
+  return mode === FOOTWEAR_MODE;
+}
+/** Approaches that start from flat lay photos, several of which may show one product. */
+export function usesFlatLays(mode: string): boolean {
+  return isBaby(mode) || isFootwear(mode);
 }
 export const BABY_POSES = ["standing", "seated", "lying"] as const;
 export type BabyPose = (typeof BABY_POSES)[number];
@@ -95,6 +104,8 @@ export interface Config {
   babyCollection?: string;
   /** AI Baby: boy or girl for the whole batch; a product may have its own choice. */
   babyGender?: BabyGender;
+  /** Footwear: the category whose outfits and model scenes are used; a shoe may have its own. */
+  footCategory?: string;
 }
 
 export const FABRIC_CARD = 6;
@@ -113,6 +124,7 @@ export function backdropColors(c: Config): string[] {
 export function cardsPerSource(c: Config): number {
   if (c.mode === "1") return MODE1_CARDS;
   if (c.mode === "6") return backdropColors(c).length;
+  if (isFootwear(c.mode)) return 2; // the flat lay and the model
   return Math.min(MAX_COUNT, Math.max(1, c.count || 1));
 }
 
@@ -156,6 +168,7 @@ export const DEFAULT_CONFIG: Config = {
   babyOutfit: "product",
   babyCollection: "",
   babyGender: "auto",
+  footCategory: "",
 };
 
 /** Validation that depends on more than one field. Returns an error message or null. */
@@ -170,6 +183,10 @@ export function validateConfig(c: Config): string | null {
   if (isBaby(c.mode)) {
     if (c.input !== "flatlay") return "AI Baby needs flat lay photos.";
     if (c.babyPoses && !c.babyPoses.length) return "AI Baby: choose at least one pose.";
+  }
+  if (isFootwear(c.mode)) {
+    if (c.input !== "flatlay") return "Footwear needs flat lay photos.";
+    if (!c.footCategory) return "Footwear: choose a category first.";
   }
   return null;
 }

@@ -4,7 +4,7 @@ import { Check, ChevronDown, FolderOpen, Upload, X } from "lucide-react";
 import { filesFromDrop, filesFromInput, type PickedFile } from "@/lib/files";
 import type { SkillInfo, Source } from "@shared/types";
 import Picker from "./Picker";
-import { isBaby, type BabyGender, type Config } from "@shared/config";
+import { isBaby, isFootwear, type BabyGender, type Config } from "@shared/config";
 import {
   expectedImages,
   outfitKey,
@@ -162,6 +162,11 @@ export default function SourcesTab({
     return () => window.removeEventListener("keydown", onKey);
   }, [clearAll, pending, onRoles]);
   const baby = isBaby(config.mode);
+  const footwear = isFootwear(config.mode);
+  const shoePlaces = footwear ? placePicked(pending, "product") : [];
+  const leadShoe = new Set(
+    pending.filter((_, i) => shoePlaces[i]?.role === "lead").map((p) => p.url),
+  );
   const expected = expectedImages(config, pending);
   // AI Baby: the baby of every photo, and the products that have more than one (packs and sets).
   const places = baby ? placePicked(pending, config.babyOutfit) : [];
@@ -356,7 +361,9 @@ export default function SourcesTab({
               ? sorting
                 ? " · sorting the photos into babies…"
                 : ` · ${babies} ${babies === 1 ? "baby" : "babies"}. Check the ticks and the baby numbers before saving.`
-              : " for generation"}
+              : footwear
+                ? ` · ${leadShoe.size} ${leadShoe.size === 1 ? "pair" : "pairs"} of shoes. Untick photos of boxes and tags.`
+                : " for generation"}
           </span>
           <div className="selection-actions">
             <button
@@ -437,7 +444,7 @@ export default function SourcesTab({
                     <span>
                       {list.length} photo{list.length === 1 ? "" : "s"} ·{" "}
                       {list.filter((x) => x.role !== "supporting").length}{" "}
-                      {baby ? "used" : "generated"}
+                      {baby || footwear ? "used" : "generated"}
                     </span>
                   </button>
                 </header>
@@ -476,14 +483,16 @@ export default function SourcesTab({
                         <strong title={s.name}>{s.name.split("/").pop()}</strong>
                         <span>
                           {s.role === "supporting"
-                            ? baby
+                            ? baby || footwear
                               ? "Not used"
                               : "Kept original only"
                             : baby
                               ? s.baby
                                 ? `Worn by baby ${s.baby}`
                                 : "Used for the outfit"
-                              : "Generated"}
+                              : s.role === "part"
+                                ? "Another angle"
+                                : "Generated"}
                           {baby && s.role !== "supporting" && s.gender
                             ? ` · ${genderWord(s.gender)}`
                             : ""}
@@ -572,7 +581,13 @@ export default function SourcesTab({
                               <X size={14} />
                             </button>
                             <span className="image-label">
-                              {baby ? (on ? "USE" : "NOT USED") : on ? "GENERATE" : "ORIGINAL ONLY"}
+                              {baby || footwear
+                                ? on
+                                  ? "USE"
+                                  : "NOT USED"
+                                : on
+                                  ? "GENERATE"
+                                  : "ORIGINAL ONLY"}
                             </span>
                           </div>
                           <div className="image-info">
@@ -586,9 +601,15 @@ export default function SourcesTab({
                                     : p.sameAs
                                       ? `Same as ${shotLabel(p.sameAs)}`
                                       : "Not used"
-                                : on
-                                  ? "Selected for generation"
-                                  : "Kept in export, not generated"}
+                                : footwear
+                                  ? !on
+                                    ? "Not used"
+                                    : leadShoe.has(p.url)
+                                      ? `Results ${outfitLabel(p.name)}_0_1 and _0_2`
+                                      : "Another angle of these shoes"
+                                  : on
+                                    ? "Selected for generation"
+                                    : "Kept in export, not generated"}
                             </span>
                             {baby && on && !p.sorting && (
                               <label className="baby-pick">

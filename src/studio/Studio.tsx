@@ -41,6 +41,8 @@ import {
   usesProductSets,
   usesBuilder,
   isBaby,
+  isFootwear,
+  usesFlatLays,
   type BabyGender,
 } from "@shared/config";
 import { estimateCost, formatUsd } from "@shared/pricing";
@@ -68,10 +70,13 @@ const AdminView = lazyScreen(() => import("./AdminView"));
 import {
   babySourceName,
   expectedImages,
+  isNotFlatLay,
   outfitKey,
   packResultName,
   placePicked,
 } from "@shared/baby";
+import { footResultName, needsMatch, parsePicks, photoGrouping } from "@shared/footwear";
+import FootwearMatch from "./FootwearMatch";
 import { useBabySort } from "./useBabySort";
 import type { PickedFile } from "@/lib/files";
 const PipelinePage = lazyScreen(() => import("./PipelinePage"));
@@ -341,6 +346,17 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
     () => draft ?? (batch ? (JSON.parse(batch.config) as Config) : config),
     [batch, config, draft],
   );
+  /** What the batch was saved with, whatever is being edited in the panel. */
+  const savedConfig: Config = useMemo(
+    () => (batch ? (JSON.parse(batch.config) as Config) : config),
+    [batch, config],
+  );
+  /** Footwear: pairs without an outfit, scene or background; they must be matched before Generate. */
+  const unmatched =
+    batch && isFootwear(savedConfig.mode)
+      ? sources.filter((s) => s.role === "lead" && needsMatch(parsePicks(s.picks), savedConfig))
+          .length
+      : 0;
   const locked = (!!batch && !draft) || uploading || savingDraft;
   const canEditBatch = !!batch && batch.state !== "running" && !active;
 
@@ -400,7 +416,13 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
         continue;
       }
       names.add(key);
-      additions.push({ file, name, url: URL.createObjectURL(file), role: "lead" });
+      additions.push({
+        file,
+        name,
+        url: URL.createObjectURL(file),
+        // Footwear: tags and earlier results are not photos of the shoes.
+        role: isFootwear(viewConfig.mode) && isNotFlatLay(name) ? "supporting" : "lead",
+      });
     }
     setPending((p) => [...p, ...additions]);
     const folders = folderCount(additions.map((a) => a.name));
@@ -506,8 +528,8 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
             })
           ).id;
       // AI Baby: each baby has one leading photo. A retry keeps the places of the first attempt.
-      const places = isBaby(effectiveConfig.mode)
-        ? placePicked(pending, effectiveConfig.babyOutfit)
+      const places = usesFlatLays(effectiveConfig.mode)
+        ? placePicked(pending, photoGrouping(effectiveConfig))
         : null;
       const queue = pending.map((p, i) => ({
         ...p,
@@ -548,8 +570,11 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
       setCreating(false);
       await loadState();
       if (uploaded) {
-        toast.success(`${uploaded} originals saved. Ready to generate.`);
-        setTab("results");
+        const match = isFootwear(effectiveConfig.mode);
+        toast.success(
+          `${uploaded} originals saved. ${match ? "Matching the shoes now." : "Ready to generate."}`,
+        );
+        setTab(match ? "match" : "results");
       } else toast.error("No images uploaded. Original selections are kept.");
     } catch (e) {
       toast.error((e as Error).message);
@@ -709,15 +734,17 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
   }
 
   /** The name a photo's results are numbered under: AI Baby always uses the bare product number. */
-  const resultSource = (name: string) => (isBaby(viewConfig.mode) ? babySourceName(name) : name);
+  const resultSource = (name: string) =>
+    usesFlatLays(viewConfig.mode) ? babySourceName(name) : name;
 
   /** Photos with the same key are one product: its images sit, and are downloaded, together. */
   const setKey = (name: string) =>
-    isBaby(viewConfig.mode) ? outfitKey(name, viewConfig.babyOutfit) : productKey(name);
+    usesFlatLays(viewConfig.mode) ? outfitKey(name, photoGrouping(viewConfig)) : productKey(name);
 
   /** The export name of one result. The babies of a pack or set are `<product number>_1_<baby>`. */
   function resultName(t: Task, numbers: Map<Task, number>, ext: string): string {
     const src = sources.find((x) => x.id === t.source)!;
+    if (isFootwear(viewConfig.mode)) return footResultName(src.name, t.card, ext);
     if (!isBaby(viewConfig.mode) || !src.baby)
       return outputName(resultSource(src.name), numbers.get(t) ?? 1, ext);
     const first = sources.find(
@@ -1137,12 +1164,12 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
                 setConfig((c) => ({
                   ...c,
                   mode,
-                  input: isBaby(mode)
+                  input: usesFlatLays(mode)
                     ? "flatlay"
                     : mode === "1" || mode === "6"
                       ? c.input
                       : "model",
-                  ratio: isBaby(mode) ? "1:1" : c.ratio,
+                  ratio: usesFlatLays(mode) ? "1:1" : c.ratio,
                   // Zaid creative direction opens on Zaid's own mood board; the campaigns never use it.
                   skill: mode === "7" ? "zaid" : c.skill === "zaid" ? "editorial" : c.skill,
                   // The skill prompt builder writes its own scene text; the default prompt would only confuse it.
@@ -1152,7 +1179,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
                       : ""
                     : mode === "7"
                       ? zaidDirection
-                      : mode === "9" || isBaby(mode)
+                      : mode === "9" || usesFlatLays(mode)
                         ? ""
                         : usesBuilder(c.mode) || !c.prompt
                           ? DEFAULT_PROMPT
@@ -1259,6 +1286,11 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
                       <TabsTrigger value="results">
                         Results <span>{completed}</span>
                       </TabsTrigger>
+                      {batch && isFootwear(viewConfig.mode) && (
+                        <TabsTrigger value="match">
+                          Match <span>{unmatched ? `${unmatched} open` : "done"}</span>
+                        </TabsTrigger>
+                      )}
                     </TabsList>
                     <span className="format-note">JPG · PNG · WEBP</span>
                   </div>
@@ -1320,6 +1352,19 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
                       moodBoardTitle={moodBoard?.title}
                     />
                   </TabsContent>
+                  {batch && isFootwear(viewConfig.mode) && (
+                    <TabsContent value="match">
+                      <FootwearMatch
+                        key={batch.id}
+                        config={savedConfig}
+                        sources={sources}
+                        tasks={tasks}
+                        locked={active || !!draft || uploading}
+                        sourceUrl={(id) => sourceUrl(id)}
+                        action={action}
+                      />
+                    </TabsContent>
+                  )}
                   <TabsContent value="results">
                     <ResultsTab
                       tasks={tasks}
@@ -1377,9 +1422,11 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
                         : batch?.state === "paused" && batch.last_error
                           ? `Paused after an error: ${batch.last_error}`
                           : batch
-                            ? queueCost.images && queueCost.known
-                              ? `Estimate at ${formatUsd(queueCost.perImage)} per image on ${effectiveConfig.model}${queueCost.economy ? " (economy)" : ""}. Retries and revisions cost extra.`
-                              : "Originals and results are saved."
+                            ? unmatched
+                              ? "Match every pair of shoes in the Match tab, then press Generate."
+                              : queueCost.images && queueCost.known
+                                ? `Estimate at ${formatUsd(queueCost.perImage)} per image on ${effectiveConfig.model}${queueCost.economy ? " (economy)" : ""}. Retries and revisions cost extra.`
+                                : "Originals and results are saved."
                             : pendingCost.images && pendingCost.known
                               ? `Estimate at ${formatUsd(pendingCost.perImage)} per image on ${effectiveConfig.model}${pendingCost.economy ? " (economy)" : ""}. Originals will be saved before generation.`
                               : "Originals will be saved before generation."}
@@ -1390,7 +1437,17 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
                       <button
                         className="primary"
                         onClick={() => void saveBatch()}
-                        disabled={!pending.length || uploading || sortingPhotos}
+                        disabled={
+                          !pending.length ||
+                          uploading ||
+                          sortingPhotos ||
+                          (isFootwear(viewConfig.mode) && !viewConfig.footCategory)
+                        }
+                        title={
+                          isFootwear(viewConfig.mode) && !viewConfig.footCategory
+                            ? "Choose a category first"
+                            : undefined
+                        }
                       >
                         {uploading ? (
                           <LoaderCircle className="spinning" size={17} />
@@ -1423,7 +1480,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
                             onClick={() =>
                               void (failed.length && !queued.length ? runAction("retry") : start())
                             }
-                            disabled={acting || (!queued.length && !failed.length)}
+                            disabled={acting || unmatched > 0 || (!queued.length && !failed.length)}
                           >
                             {acting ? (
                               <LoaderCircle className="spinning" size={17} />
