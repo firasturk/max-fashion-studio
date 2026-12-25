@@ -10,7 +10,7 @@ import {
   usesBuilder,
 } from "@shared/config";
 import { footOutfits, footScenes } from "@shared/footwear";
-import type { MoodBoardInfo, SkillInfo } from "@shared/types";
+import type { SkillInfo } from "@shared/types";
 import type { ModeInfo } from "./constants";
 import CollectionPicker, { BABY_TEXTS, FOOTWEAR_TEXTS } from "./CollectionPicker";
 
@@ -25,7 +25,6 @@ export default function SkillsPage({
   onOpen,
   onStart,
   skills,
-  moodBoard,
   admin,
   onSaved,
 }: {
@@ -36,7 +35,6 @@ export default function SkillsPage({
   /** Starts a new batch with this approach. */
   onStart: (id: ModeInfo["id"]) => void;
   skills: SkillInfo[];
-  moodBoard: MoodBoardInfo | null;
   admin: boolean;
   onSaved: (skills: SkillInfo[], id?: string) => void;
 }) {
@@ -93,11 +91,6 @@ export default function SkillsPage({
         </div>
       </div>
       <Suspense fallback={null}>
-        {mode.id === "7" && !moodBoard?.hidden && (
-          <section className="nx-photos">
-            <ReferenceLibrary skill="zaid" title={moodBoard?.title ?? "Mood board"} />
-          </section>
-        )}
         {looks && <LooksLibrary skills={skills} admin={admin} onSaved={onSaved} />}
         {isNoPrompt(mode.id) && (
           <>

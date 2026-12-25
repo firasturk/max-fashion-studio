@@ -1281,7 +1281,6 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
                 chooseMode(id);
               }}
               skills={skills}
-              moodBoard={moodBoard}
               admin={user.role === "admin"}
               onSaved={(list) => setSkills(list)}
             />
