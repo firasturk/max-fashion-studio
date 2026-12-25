@@ -38,7 +38,7 @@ export default function ReferenceLibrary({
 }: {
   skill: string;
   title: string;
-  /** What the photos are used for, shown under the library. */
+  /** What the photos are used for, shown when pointing at the title. */
   hint?: string;
   /** Called after photos were added or removed, with the new count. */
   onChanged?: (count: number) => void | Promise<void>;
@@ -125,7 +125,9 @@ export default function ReferenceLibrary({
   return (
     <>
       <div className="field-row">
-        <label className="field-label">{title}</label>
+        <label className="field-label" title={hint}>
+          {title}
+        </label>
         <button
           type="button"
           className="text-button"
@@ -185,7 +187,7 @@ export default function ReferenceLibrary({
           ))}
         </div>
       ) : (
-        <div className="prompt-tip">No reference photos yet. Add a few. {hint}</div>
+        <div className="prompt-tip">No photos yet.</div>
       )}
       {missing.map((g) => (
         <div className="prompt-tip ref-missing" key={g}>
@@ -196,7 +198,7 @@ export default function ReferenceLibrary({
       {preview && createPortal(<HoverPreview {...preview} />, document.body)}
       {items.length > 0 && (
         <div className="prompt-tip">
-          {items.length} photo{items.length > 1 ? "s" : ""}. {hint}
+          {items.length} photo{items.length > 1 ? "s" : ""}
         </div>
       )}
     </>

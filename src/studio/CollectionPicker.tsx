@@ -17,8 +17,6 @@ export interface CollectionTexts {
   holds: string;
   /** Shown when nothing is chosen. */
   none: string;
-  tip: string;
-  tipNone: string;
 }
 
 export const BABY_TEXTS: CollectionTexts = {
@@ -28,9 +26,6 @@ export const BABY_TEXTS: CollectionTexts = {
   example: "Eid 2027",
   holds: "standing, seated and lying photos",
   none: "Normal",
-  tip: "This batch uses only the photos of this collection. The normal libraries are not mixed in.",
-  tipNone:
-    "For a special collection with its own backgrounds, press New collection. It gets its own standing, seated and lying photos.",
 };
 
 export const FOOTWEAR_TEXTS: CollectionTexts = {
@@ -40,9 +35,6 @@ export const FOOTWEAR_TEXTS: CollectionTexts = {
   example: "Kids sport",
   holds: "outfits, model scenes and flat lay backgrounds",
   none: "Choose a category",
-  tip: "The shoes of this batch are matched only with the outfits, model scenes and flat lay backgrounds of this category. A single pair can get another category in the Match tab.",
-  tipNone:
-    "Press New category, for example Kids sport or Women collection. Each category gets its own outfits, model scenes and flat lay backgrounds.",
 };
 
 /**
@@ -168,7 +160,6 @@ export default function CollectionPicker({
         }
         onChange={(v) => onChange(v === NONE ? "" : v)}
       />
-      <div className="prompt-tip">{value ? texts.tip : texts.tipNone}</div>
     </>
   );
 }

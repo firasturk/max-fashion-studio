@@ -72,10 +72,7 @@ export default function FootwearBackgrounds({ category }: { category: string }) 
               </figure>
             ))}
           </div>
-          <div className="prompt-tip">
-            Added earlier for all categories, and not used for new matches until moved. Click a
-            photo to move it to this category.
-          </div>
+          <div className="prompt-tip">Click a photo to move it to this category.</div>
         </>
       )}
     </>

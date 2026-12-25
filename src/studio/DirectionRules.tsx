@@ -110,13 +110,7 @@ export default function DirectionRules({ locked = false }: { locked?: boolean })
       </button>
       {open && (
         <div className="panel-section-body">
-          <p className="prompt-tip rules-tip">
-            These rules are given to the prompt writer on every Creative direction image and
-            override the skill, its template and the mood board. Switch one off, change its wording
-            or add your own; the next prompt written uses the list as it is here. "Restore original
-            rules" puts the 13 built-in rules back and discards your changes.
-            {saving ? " Saving…" : ""}
-          </p>
+          {saving && <p className="prompt-tip rules-tip">Saving…</p>}
           {rules === null ? (
             <p className="prompt-tip">Loading…</p>
           ) : (

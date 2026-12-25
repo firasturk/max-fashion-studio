@@ -26,7 +26,6 @@ const FootwearBackgrounds = lazyScreen(() => import("./FootwearBackgrounds"));
 const DirectionRules = lazyScreen(() => import("./DirectionRules"));
 import {
   DEFAULT_PROMPT,
-  SCENES,
   INPUT_TYPES,
   MARKETS,
   MAX_COUNT,
@@ -578,13 +577,7 @@ export default function CreativePanel({
               </div>
             ))}
           </div>
-          {currentSkill && (
-            <div className="prompt-tip">
-              {currentSkill.description ||
-                "Add reference photos: the skill writes itself from them."}
-              {rebuilding && " Updating the skill text from its photos…"}
-            </div>
-          )}
+          {rebuilding && <div className="prompt-tip">Updating the skill text from its photos…</div>}
           {currentSkill && (
             <div className="direction-choice">
               <label className="field-label">Direction for this skill</label>
@@ -645,9 +638,8 @@ export default function CreativePanel({
                   </div>
                   {currentLook && (
                     <p className="prompt-tip">
-                      Same scene, pose and light every image: {currentLook.scene}
-                      {currentLook.light ? ` · ${currentLook.light}` : ""}. Only the outfit and
-                      framing follow each photo.
+                      {currentLook.scene}
+                      {currentLook.light ? ` · ${currentLook.light}` : ""}
                     </p>
                   )}
                   {currentLook && !locked && (
@@ -660,12 +652,6 @@ export default function CreativePanel({
                     </button>
                   )}
                 </div>
-              )}
-              {!config.look && (
-                <p className="prompt-tip">
-                  Each image borrows its scene from one of the reference photos below. Like a
-                  result? Save its prompt as a look from the review dialog and reuse it here.
-                </p>
               )}
             </div>
           )}
@@ -756,12 +742,6 @@ export default function CreativePanel({
 
       {config.mode === "9" && (
         <>
-          <div className="prompt-tip">
-            No prompt is written. Each image takes a background from the library below and a pose
-            with the same framing as the upload. Both shots of a product share one background.
-            Backgrounds should be clean plates without people, 2K or larger; poses work best as one
-            person on a plain background.
-          </div>
           <Suspense fallback={null}>
             <ReferenceLibrary skill="np-bg" title="Backgrounds" />
           </Suspense>
@@ -787,17 +767,6 @@ export default function CreativePanel({
             }
             onChange={(v) => onChange({ babyOutfit: v as Config["babyOutfit"] })}
           />
-          <div className="prompt-tip">
-            Packs and sets are found automatically and get one image per baby, named <b>_1_1</b>,{" "}
-            <b>_1_2</b> and so on. Identical items give one baby: tick a photo marked Same as to add
-            another one. The babies of a pack share one room and take different photos of the first
-            chosen pose, repeating them when there are too few. Correct any product with its menus
-            in the photo list.
-          </div>
-          <div className="prompt-tip">
-            To combine a top and a bottom with different product numbers, choose Same folder or All
-            selected photos. Results take the product number of the first selected photo.
-          </div>
           <label className="field-label">Boy or girl</label>
           <Picker
             value={config.babyGender ?? "auto"}
@@ -807,10 +776,6 @@ export default function CreativePanel({
             render={(v) => (v === "auto" ? "Auto, from the clothes" : v === "boy" ? "Boy" : "Girl")}
             onChange={(v) => onChange({ babyGender: v as Config["babyGender"] })}
           />
-          <div className="prompt-tip">
-            For the whole batch. To change one product, use the menu next to its name in the photo
-            list. With Auto, neutral clothes can give either one.
-          </div>
           <label className="field-label">Poses for this batch</label>
           <div className="baby-poses">
             {BABY_POSES.map((p) => {
@@ -833,24 +798,18 @@ export default function CreativePanel({
               );
             })}
           </div>
-          <div className="prompt-tip">
-            {config.count < poses.length
-              ? `Images take the poses in turn, so ${config.count} per outfit gives ${poses
-                  .slice(0, config.count)
-                  .map((p) => BABY_POSE_LABEL[p].toLowerCase())
-                  .join(" and ")} only. Choose ${poses.length} for one of each.`
-              : "Images take the poses in turn. A library without photos is left out."}
-          </div>
+          {config.count < poses.length && (
+            <div className="prompt-tip">{`Images take the poses in turn, so ${config.count} per outfit gives ${poses
+              .slice(0, config.count)
+              .map((p) => BABY_POSE_LABEL[p].toLowerCase())
+              .join(" and ")} only. Choose ${poses.length} for one of each.`}</div>
+          )}
           <CollectionPicker
             texts={BABY_TEXTS}
             value={config.babyCollection ?? ""}
             locked={locked}
             onChange={(babyCollection) => onChange({ babyCollection })}
           />
-          <div className="prompt-tip">
-            Label each photo below Boy, Girl or Both. A boy only gets photos marked Boy or Both, a
-            girl only Girl or Both.
-          </div>
           <Suspense fallback={null}>
             {BABY_POSES.map((p) => (
               <ReferenceLibrary
@@ -872,11 +831,6 @@ export default function CreativePanel({
             locked={locked}
             onChange={(footCategory) => onChange({ footCategory })}
           />
-          <div className="prompt-tip">
-            Each pair of shoes gives two images: the flat lay in a lifestyle setting, named{" "}
-            <b>_0_1</b>, and the model from the waist down, named <b>_0_2</b>. After Save batch, the
-            studio matches each pair and shows its choice in the Match tab.
-          </div>
           <Suspense fallback={null}>
             {config.footCategory && (
               <>
@@ -946,14 +900,6 @@ export default function CreativePanel({
             disabled={locked}
             onChange={(e) => onChange({ prompt: e.target.value })}
           />
-          {!isSkillCampaign(config.mode) &&
-            !flatLays &&
-            config.mode !== "6" &&
-            config.mode !== "7" && (
-              <div className="prompt-tip">
-                Each image also gets one of the built-in scenes: {SCENES.slice(0, 2).join(" ")} …
-              </div>
-            )}
         </>
       )}
 
@@ -1219,11 +1165,6 @@ function ModelChoice({
               onChange={(e) => onChange({ twinHair: e.target.value || undefined })}
             />
           )}
-          <p className="prompt-tip">
-            Every outfit in this batch is worn by {chosen.name}: the face, the expressions and the
-            body come from the profile, and only what is worn comes from each photo. Makeup stays
-            natural.
-          </p>
         </>
       )}
     </div>
