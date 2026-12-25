@@ -151,6 +151,7 @@ export default function CollectionPicker({
       <Picker
         value={value || NONE}
         label={texts.label}
+        className={value ? "picker picker-strip" : "picker"}
         disabled={locked}
         items={[NONE, ...(list ?? []).map((c) => c.id)]}
         render={(v) =>
