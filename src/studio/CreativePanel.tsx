@@ -298,6 +298,9 @@ export default function CreativePanel({
   const modelLabel = (slug: string) => models.find((m) => m.slug === slug)?.name ?? slug;
   const babyMode = isBaby(config.mode);
   const footwear = isFootwear(config.mode);
+  /** Shown in every library title, so photos do not end up in the wrong category. */
+  const [footName, setFootName] = useState("");
+  const footTitle = (what: string) => (footName ? `${what} · ${footName}` : what);
   const flatLays = usesFlatLays(config.mode);
   const poses = babyPoses(config);
   const realModelOnly = config.mode !== "1" && config.mode !== "6" && !flatLays;
@@ -830,6 +833,7 @@ export default function CreativePanel({
             value={config.footCategory ?? ""}
             locked={locked}
             onChange={(footCategory) => onChange({ footCategory })}
+            onName={setFootName}
           />
           <Suspense fallback={null}>
             {config.footCategory && (
@@ -837,16 +841,20 @@ export default function CreativePanel({
                 <ReferenceLibrary
                   key={footOutfits(config.footCategory)}
                   skill={footOutfits(config.footCategory)}
-                  title="Outfits for this category"
+                  title={footTitle("Outfits")}
                   hint="Worn by a person or laid flat. Only the clothes are used: faces, shoes and backgrounds are ignored."
                 />
                 <ReferenceLibrary
                   key={footScenes(config.footCategory)}
                   skill={footScenes(config.footCategory)}
-                  title="Model scenes for this category"
+                  title={footTitle("Model scenes")}
                   hint="Background and pose are both taken from the same photo. Clothes, shoes and faces are ignored, so choose photos that show the legs and feet."
                 />
-                <FootwearBackgrounds key={config.footCategory} category={config.footCategory} />
+                <FootwearBackgrounds
+                  key={config.footCategory}
+                  category={config.footCategory}
+                  title={footTitle("Flat lay backgrounds")}
+                />
               </>
             )}
           </Suspense>

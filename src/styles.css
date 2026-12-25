@@ -495,6 +495,13 @@ h2 {
   display: flex;
   gap: 12px;
 }
+.field-row > .text-button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
 .field-row-actions .text-button svg,
 .field-row .text-button svg {
   vertical-align: -2px;
