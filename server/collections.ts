@@ -5,7 +5,7 @@ import { StudioError } from "./errors";
 import { deleteSetting, getSetting, setSetting } from "./settings";
 import { BABY_POSES } from "@shared/config";
 import { babyLibrary, newCollectionId, type BabyCollection } from "@shared/baby";
-import { footOutfits, footScenes } from "@shared/footwear";
+import { footBackgrounds, footOutfits, footScenes } from "@shared/footwear";
 
 /** One kind of collection: where its list is kept and which libraries each entry owns. */
 export interface CollectionKind {
@@ -21,11 +21,11 @@ export const BABY_COLLECTIONS: CollectionKind = {
   libraries: (id) => BABY_POSES.map((pose) => babyLibrary(pose, id)),
 };
 
-/** Footwear: a category with its own outfits and model scenes. */
+/** Footwear: a category with its own outfits, model scenes and flat lay backgrounds. */
 export const FOOT_CATEGORIES: CollectionKind = {
   setting: "footwear_categories",
   word: "category",
-  libraries: (id) => [footOutfits(id), footScenes(id)],
+  libraries: (id) => [footOutfits(id), footScenes(id), footBackgrounds(id)],
 };
 
 export async function listCollections(env: Env, kind: CollectionKind): Promise<BabyCollection[]> {

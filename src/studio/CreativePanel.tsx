@@ -1,6 +1,6 @@
 import { lazyScreen } from "@/lib/lazy";
 import { BABY_POSE_LABEL, babyLibrary, babyPoses } from "@shared/baby";
-import { FOOT_BACKGROUNDS, footOutfits, footScenes } from "@shared/footwear";
+import { footOutfits, footScenes } from "@shared/footwear";
 import {
   Bookmark,
   Check,
@@ -22,6 +22,7 @@ import CollectionPicker, { BABY_TEXTS, FOOTWEAR_TEXTS } from "./CollectionPicker
 const SkillDialog = lazyScreen(() => import("./SkillDialog"));
 import { ChevronDown, Plus, RotateCcw, Star } from "lucide-react";
 const ReferenceLibrary = lazyScreen(() => import("./ReferenceLibrary"));
+const FootwearBackgrounds = lazyScreen(() => import("./FootwearBackgrounds"));
 const DirectionRules = lazyScreen(() => import("./DirectionRules"));
 import {
   DEFAULT_PROMPT,
@@ -891,14 +892,9 @@ export default function CreativePanel({
                   title="Model scenes for this category"
                   hint="Background and pose are both taken from the same photo. Clothes, shoes and faces are ignored, so choose photos that show the legs and feet."
                 />
+                <FootwearBackgrounds key={config.footCategory} category={config.footCategory} />
               </>
             )}
-            <ReferenceLibrary
-              key={FOOT_BACKGROUNDS}
-              skill={FOOT_BACKGROUNDS}
-              title="Flat lay backgrounds, for all categories"
-              hint="The shoes are placed to fit the photo. A product in the photo only shows how the shoes are placed."
-            />
           </Suspense>
         </>
       )}

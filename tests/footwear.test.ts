@@ -3,9 +3,11 @@ import { DEFAULT_CONFIG, cardsPerSource, validateConfig, type Config } from "../
 import { configSchema } from "../shared/config-schema";
 import { expectedImages, placePicked } from "../shared/baby";
 import {
-  FOOT_BACKGROUNDS,
+  FOOT_LIBRARY_PATTERNS,
+  FOOT_OLD_BACKGROUNDS,
   buildFootwearPrompt,
   changedCards,
+  footBackgrounds,
   footOutfits,
   footReadSchema,
   footReferenceKind,
@@ -20,6 +22,7 @@ import {
 } from "../shared/footwear";
 import { sanitizeChildPrompt, sanitizePrompt } from "../shared/safety";
 import { estimateCost } from "../shared/pricing";
+import { FOOT_CATEGORIES } from "../server/collections";
 import { finish } from "../server/review";
 
 const CAT = "c1234abcd";
@@ -67,7 +70,9 @@ describe("footwear settings", () => {
 
 describe("footwear libraries", () => {
   it("knows its own libraries", () => {
-    expect(footReferenceKind(FOOT_BACKGROUNDS)).toBe("footbg");
+    expect(footReferenceKind(footBackgrounds(CAT))).toBe("footbg");
+    expect(footReferenceKind(FOOT_OLD_BACKGROUNDS)).toBe("footbg");
+    expect(FOOT_LIBRARY_PATTERNS).toContain(footBackgrounds("c________"));
     expect(footReferenceKind(footOutfits(CAT))).toBe("footoutfit");
     expect(footReferenceKind(footScenes(CAT))).toBe("footscene");
     expect(footReferenceKind("foot-outfit-kids")).toBeNull();
@@ -83,6 +88,14 @@ describe("footwear libraries", () => {
     expect(text).toContain("Garments: a garments; more.");
     expect(text.split(". ")).toHaveLength(keys.length);
     expect(parseFootRead("footbg", "no json")).toBe("");
+  });
+});
+
+describe("footwear categories", () => {
+  it("own their backgrounds, and never the ones not moved yet", () => {
+    const own = FOOT_CATEGORIES.libraries(CAT);
+    expect(own).toEqual([footOutfits(CAT), footScenes(CAT), footBackgrounds(CAT)]);
+    expect(own).not.toContain(FOOT_OLD_BACKGROUNDS);
   });
 });
 

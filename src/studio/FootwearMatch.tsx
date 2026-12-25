@@ -7,7 +7,7 @@ import { outfitLabel } from "@shared/baby";
 import type { Config } from "@shared/config";
 import {
   FLATLAY_CARD,
-  FOOT_BACKGROUNDS,
+  footBackgrounds,
   MODEL_CARD,
   footOutfits,
   footScenes,
@@ -29,7 +29,7 @@ const SLOTS: { what: What; label: string; card: number }[] = [
 const refUrl = (id: string) => `/api/studio/references/${id}/file`;
 const libraryOf = (what: What, category: string) =>
   what === "bg"
-    ? FOOT_BACKGROUNDS
+    ? footBackgrounds(category)
     : what === "outfit"
       ? footOutfits(category)
       : footScenes(category);

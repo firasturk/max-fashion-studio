@@ -38,11 +38,11 @@ export const FOOTWEAR_TEXTS: CollectionTexts = {
   label: "Category",
   word: "category",
   example: "Kids sport",
-  holds: "outfits and model scenes",
+  holds: "outfits, model scenes and flat lay backgrounds",
   none: "Choose a category",
-  tip: "The shoes of this batch are matched only with the outfits and model scenes of this category. A single pair can get another category in the Match tab.",
+  tip: "The shoes of this batch are matched only with the outfits, model scenes and flat lay backgrounds of this category. A single pair can get another category in the Match tab.",
   tipNone:
-    "Press New category, for example Kids sport or Women collection. Each category gets its own outfits and model scenes.",
+    "Press New category, for example Kids sport or Women collection. Each category gets its own outfits, model scenes and flat lay backgrounds.",
 };
 
 /**

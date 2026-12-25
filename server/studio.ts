@@ -133,7 +133,7 @@ import {
   listCollections,
   renameCollection,
 } from "./collections";
-import { changePick, checkMatched, livePicks, matchShoes } from "./footwear";
+import { changePick, checkMatched, livePicks, matchShoes, moveOldBackgrounds } from "./footwear";
 import { syncTracker, trackerView } from "./tracker";
 import {
   approveFolder,
@@ -1242,6 +1242,19 @@ studioRoutes.post("/footwear/match", async (c) => {
   const { b, config } = await footwearBatch(c.env, c.get("user"), batch);
   await matchShoes(c.env, b.id, config, { ids, category: ids ? category : undefined });
   return c.json(await batchPayload(c.env, b));
+});
+
+/** Backgrounds added when they were shared by all categories go to the category the person picks. */
+studioRoutes.post("/footwear/backgrounds", async (c) => {
+  const { category, ids } = await body(
+    c,
+    z.object({
+      category: z.string().regex(/^c[0-9a-f]{8}$/),
+      ids: z.array(z.string().min(1).max(80)).min(1).max(200),
+    }),
+  );
+  await moveOldBackgrounds(c.env, category, ids);
+  return c.json({ ok: true });
 });
 
 studioRoutes.post("/footwear/pick", async (c) => {

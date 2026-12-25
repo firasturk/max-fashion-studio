@@ -2,14 +2,16 @@
 import type { Env } from "./env";
 import { all, now, run } from "./db";
 import { StudioError } from "./errors";
+import { FOOT_CATEGORIES, listCollections } from "./collections";
 import { askVision } from "./engine";
 import type { ImageBytes } from "./openai";
 import type { Config } from "@shared/config";
 import { outfitKey } from "@shared/baby";
 import {
-  FOOT_BACKGROUNDS,
+  FOOT_OLD_BACKGROUNDS,
   MATCH_SCHEMA,
   changedCards,
+  footBackgrounds,
   footOutfits,
   footScenes,
   matchInstruction,
@@ -154,12 +156,12 @@ export async function matchShoes(
       const [outfits, scenes, backgrounds] = await Promise.all([
         read(footOutfits(category)),
         read(footScenes(category)),
-        read(FOOT_BACKGROUNDS),
+        read(footBackgrounds(category)),
       ]);
       const empty = [
         !outfits.ids.length && "outfits for this category",
         !scenes.ids.length && "model scenes for this category",
-        !backgrounds.ids.length && "flat lay backgrounds",
+        !backgrounds.ids.length && "flat lay backgrounds for this category",
       ].filter(Boolean);
       if (empty.length)
         throw new StudioError(
@@ -235,7 +237,7 @@ export async function changePick(
   if (!shoe || !picks) throw new StudioError("Match these shoes first.", 409);
   const skill =
     what === "bg"
-      ? FOOT_BACKGROUNDS
+      ? footBackgrounds(picks.category)
       : what === "outfit"
         ? footOutfits(picks.category)
         : footScenes(picks.category);
@@ -246,4 +248,18 @@ export async function changePick(
     [what]: ref,
     ...(what === "outfit" && ref !== picks.outfit ? { reason: "" } : {}),
   });
+}
+
+/** Moves backgrounds that were added for all categories into one category. */
+export async function moveOldBackgrounds(env: Env, category: string, ids: string[]): Promise<void> {
+  if (!(await listCollections(env, FOOT_CATEGORIES)).some((c) => c.id === category))
+    throw new StudioError("Category not found.", 404);
+  for (const id of ids)
+    await run(
+      env.DB,
+      "UPDATE refs SET skill = ? WHERE id = ? AND skill = ?",
+      footBackgrounds(category),
+      id,
+      FOOT_OLD_BACKGROUNDS,
+    );
 }

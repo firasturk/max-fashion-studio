@@ -1,7 +1,8 @@
 /**
  * Footwear: flat lay photos of a shoe become two images. Card 1 is the same shoe as a flat lay in a
  * lifestyle setting, card 2 is a model from the waist down wearing it with a matched outfit.
- * Outfits and model scenes (background and pose in one photo) are kept per category.
+ * Outfits, model scenes (background and pose in one photo) and flat lay backgrounds are all kept per
+ * category.
  */
 import { type Config, isFootwear } from "./config";
 import { babySourceName, type BabyCollection } from "./baby";
@@ -18,7 +19,9 @@ export type FootCategory = BabyCollection;
 
 /* ───────────── Libraries ───────────── */
 
-export const FOOT_BACKGROUNDS = "foot-bg";
+/** The first version kept one set of backgrounds for all categories; its photos wait here to be moved. */
+export const FOOT_OLD_BACKGROUNDS = "foot-bg";
+export const footBackgrounds = (category: string) => `foot-bg-${category}`;
 export const footOutfits = (category: string) => `foot-outfit-${category}`;
 export const footScenes = (category: string) => `foot-scene-${category}`;
 
@@ -26,14 +29,15 @@ export type FootReferenceKind = "footbg" | "footoutfit" | "footscene";
 
 /** SQL LIKE patterns that find every footwear library. */
 export const FOOT_LIBRARY_PATTERNS = [
-  FOOT_BACKGROUNDS,
+  FOOT_OLD_BACKGROUNDS,
+  footBackgrounds("c________"),
   footOutfits("c________"),
   footScenes("c________"),
 ];
 
 export function footReferenceKind(library: string): FootReferenceKind | null {
-  if (library === FOOT_BACKGROUNDS) return "footbg";
-  const kind = /^foot-(outfit|scene)-c[0-9a-f]{8}$/.exec(library)?.[1];
+  if (library === FOOT_OLD_BACKGROUNDS) return "footbg";
+  const kind = /^foot-(bg|outfit|scene)-c[0-9a-f]{8}$/.exec(library)?.[1];
   return kind ? (`foot${kind}` as FootReferenceKind) : null;
 }
 
