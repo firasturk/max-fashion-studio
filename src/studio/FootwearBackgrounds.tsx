@@ -8,13 +8,7 @@ import ReferenceLibrary from "./ReferenceLibrary";
  * Flat lay backgrounds of one footwear category. Photos from when all categories shared one set
  * are shown below until the team has moved them into a category.
  */
-export default function FootwearBackgrounds({
-  category,
-  title,
-}: {
-  category: string;
-  title: string;
-}) {
+export default function FootwearBackgrounds({ category }: { category: string }) {
   const [old, setOld] = useState<{ id: string; name: string | null }[]>([]);
   const [moved, setMoved] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -46,7 +40,7 @@ export default function FootwearBackgrounds({
       <ReferenceLibrary
         key={moved}
         skill={footBackgrounds(category)}
-        title={title}
+        title="Flat lay backgrounds"
         hint="The shoes are placed to fit the photo. A product in the photo only shows how the shoes are placed."
       />
       {old.length > 0 && (

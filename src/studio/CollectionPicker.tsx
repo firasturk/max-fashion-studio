@@ -46,14 +46,11 @@ export default function CollectionPicker({
   value,
   locked,
   onChange,
-  onName,
 }: {
   texts: CollectionTexts;
   value: string;
   locked: boolean;
   onChange: (id: string) => void;
-  /** Told the name of the chosen entry, also after a rename; empty while there is none. */
-  onName?: (name: string) => void;
 }) {
   const [list, setList] = useState<BabyCollection[] | null>(null);
   useEffect(() => {
@@ -63,8 +60,6 @@ export default function CollectionPicker({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const current = list?.find((c) => c.id === value);
-  const name = current?.name ?? "";
-  useEffect(() => onName?.(name), [name, onName]);
   // A collection somebody deleted must not stay selected for a new batch.
   const gone = !!value && !!list && !current;
   useEffect(() => {
