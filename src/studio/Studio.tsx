@@ -31,6 +31,14 @@ import { useTheme } from "@/theme";
 import { loadLastBatch, loadSavedConfig, saveConfig, saveLastBatch } from "./persist";
 import { makeReference } from "@/lib/image";
 import { folderCount, isCampaignShot } from "@shared/paths";
+import {
+  folderShots,
+  pickKey,
+  picksReferences,
+  usesDetailPhotos,
+  type RefPicks,
+} from "@shared/references";
+import { useDetailSort } from "./useDetailSort";
 import { buildZips, convertImage, saveBlob, saveZips, type ZipEntry, fitImage } from "@/lib/zip";
 import { setTrackContext, track } from "@/lib/track";
 import {
@@ -39,6 +47,7 @@ import {
   type Config,
   isSkillCampaign,
   usesProductSets,
+  cardsPerSource,
   usesBuilder,
   isBaby,
   isFootwear,
@@ -384,13 +393,38 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
     (t) => !!t.output && (t.status === "ready" || t.status === "approved" || t.status === "review"),
   );
   const effectiveConfig: Config = { ...viewConfig, model: viewConfig.model || engine.model };
-  const pendingCost = estimateCost(effectiveConfig, expectedImages(effectiveConfig, pending));
+  /** Detail photos sent with the images of these products, for engines that charge per photo. */
+  const detailsSent = (
+    photos: { name: string; role: string }[],
+    images: { name: string; count: number }[],
+  ) => {
+    if (!usesDetailPhotos(effectiveConfig.mode)) return 0;
+    const per = new Map<string, number>();
+    for (const p of photos)
+      if (p.role === "part") per.set(productKey(p.name), (per.get(productKey(p.name)) ?? 0) + 1);
+    return images.reduce((n, i) => n + (per.get(productKey(i.name)) ?? 0) * i.count, 0);
+  };
+  const pendingCost = estimateCost(
+    effectiveConfig,
+    expectedImages(effectiveConfig, pending),
+    undefined,
+    detailsSent(
+      pending,
+      pending
+        .filter((p) => p.role === "lead")
+        .map((p) => ({ name: p.name, count: cardsPerSource(effectiveConfig) })),
+    ),
+  );
   const toRun = tasks.filter((t) => t.status === "queued" || t.status === "failed");
   const spentSoFar = tasks.reduce((n, t) => n + (t.cost || 0), 0);
   const queueCost = estimateCost(
     effectiveConfig,
     toRun.length,
     toRun.map((t) => t.card),
+    detailsSent(
+      sources,
+      toRun.map((t) => ({ name: sources.find((s) => s.id === t.source)?.name ?? "", count: 1 })),
+    ),
   );
   const failed = tasks.filter((t) => t.status === "failed");
   const queued = tasks.filter((t) => t.status === "queued");
@@ -400,7 +434,17 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
     // Skill campaigns and Zaid creative direction: a folder upload keeps only the _01/_02 shots.
     const fromFolders = picked.some((f) => f.path.includes("/"));
     let trimmed = 0;
-    if (usesProductSets(viewConfig.mode) && fromFolders) {
+    const extras = new Set<PickedFile>();
+    if (usesDetailPhotos(viewConfig.mode) && fromFolders) {
+      // Creative direction also keeps the other photos of each product, to show the outfit in detail.
+      const inFolders = picked.filter((f) => f.path.includes("/"));
+      const shots = [...folderShots(inFolders, (f) => f.path).values()];
+      for (const s of shots) for (const f of s.extra) extras.add(f);
+      const main = new Set(shots.flatMap((s) => s.main));
+      const kept = picked.filter((f) => !f.path.includes("/") || main.has(f) || extras.has(f));
+      trimmed = picked.length - kept.length;
+      picked = kept;
+    } else if (usesProductSets(viewConfig.mode) && fromFolders) {
       const kept = picked.filter((f) => !f.path.includes("/") || isCampaignShot(f.path));
       trimmed = picked.length - kept.length;
       picked = kept;
@@ -408,7 +452,8 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
     const names = new Set(pending.map((p) => stemKey(p.name)));
     const additions: Pending[] = [];
     let rejected = 0;
-    for (const { file, path } of picked) {
+    for (const f of picked) {
+      const { file, path } = f;
       const name = path.replace(/^\/+/, "");
       const key = stemKey(name);
       if (!ACCEPTED_TYPES.includes(file.type) || file.size > MAX_UPLOAD_BYTES || names.has(key)) {
@@ -421,7 +466,11 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
         name,
         url: URL.createObjectURL(file),
         // Footwear: tags and earlier results are not photos of the shoes.
-        role: isFootwear(viewConfig.mode) && isNotFlatLay(name) ? "supporting" : "lead",
+        role:
+          extras.has(f) || (isFootwear(viewConfig.mode) && isNotFlatLay(name))
+            ? "supporting"
+            : "lead",
+        ...(extras.has(f) ? { extra: true } : {}),
       });
     }
     setPending((p) => [...p, ...additions]);
@@ -431,7 +480,11 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
       if (root) setBatchName((n) => n || root);
     }
     if (trimmed)
-      toast.info(`${trimmed} photos left out. Only _01 and _02 shots of each product are used.`);
+      toast.info(
+        usesDetailPhotos(viewConfig.mode)
+          ? `${trimmed} photos left out: tags, or no _01 or _02 photo of that product.`
+          : `${trimmed} photos left out. Only _01 and _02 shots of each product are used.`,
+      );
     if (rejected)
       toast.warning(
         `${rejected} files skipped: unsupported, over 12 MB, or duplicate output name.`,
@@ -501,8 +554,9 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
     setPending([]);
     setBatchName("");
     // Every new batch starts on the normal AI Baby photos and on Auto for boy or girl.
-    setConfig((c) => ({ ...c, babyCollection: "", babyGender: "auto" }));
+    setConfig((c) => ({ ...c, babyCollection: "", babyGender: "auto", refs: [] }));
     setGenders({});
+    setRefPicks({});
     setDraft(null);
     setSelection(new Set());
     setTab("sources");
@@ -514,6 +568,45 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
   const [genders, setGenders] = useState<Record<string, BabyGender>>({});
   const sortingPhotos = pending.some((p) => p.sorting);
   useBabySort(viewConfig, isBaby(viewConfig.mode) && !batch, pending, setPending);
+  const detailing = usesDetailPhotos(viewConfig.mode);
+  useDetailSort(detailing && !batch, pending, setPending);
+  /** Reference photos chosen before saving, by product key. */
+  const [refPicks, setRefPicks] = useState<Record<string, RefPicks>>({});
+  // Choices belong to the library they were made in; another approach has no detail photos.
+  const libraryId = `${viewConfig.mode}|${viewConfig.skill}|${viewConfig.babyCollection ?? ""}`;
+  const lastLibrary = useRef(libraryId);
+  useEffect(() => {
+    if (lastLibrary.current === libraryId) return;
+    lastLibrary.current = libraryId;
+    setRefPicks({});
+    if (!batch) setConfig((c) => (c.refs?.length ? { ...c, refs: [] } : c));
+  }, [libraryId, batch]);
+  useEffect(() => {
+    if (detailing || batch) return;
+    setPending((all) =>
+      all.some((p) => p.extra || p.role === "part")
+        ? all
+            .filter((p) => !p.extra)
+            .map((p) => (p.role === "part" ? { ...p, role: "supporting" as const } : p))
+        : all,
+    );
+  }, [detailing, batch]);
+  async function pickRef(key: string, card: number, ref: string | null, id?: string) {
+    if (id) {
+      try {
+        await action("references/pick", { id, card, ref });
+      } catch (e) {
+        toast.error((e as Error).message);
+      }
+      return;
+    }
+    setRefPicks((all) => {
+      const mine = { ...all[key] };
+      if (ref) mine[card] = ref;
+      else delete mine[card];
+      return { ...all, [key]: mine };
+    });
+  }
 
   async function saveBatch() {
     if (!pending.length || uploading || sortingPhotos) return;
@@ -531,10 +624,13 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
       const places = usesFlatLays(effectiveConfig.mode)
         ? placePicked(pending, photoGrouping(effectiveConfig))
         : null;
-      const queue = pending.map((p, i) => ({
-        ...p,
-        placed: (batch && p.placed) || places?.[i] || { role: p.role, baby: null },
-      }));
+      const queue = pending
+        .map((p, i) => ({
+          ...p,
+          placed: (batch && p.placed) || places?.[i] || { role: p.role, baby: null },
+        }))
+        // Extra folder photos that are not used stay on the computer.
+        .filter((p) => !(p.extra && p.role === "supporting"));
       let uploaded = 0;
       const remaining: Pending[] = [];
       setProgress({ done: 0, total: queue.length });
@@ -551,6 +647,9 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
           const gender =
             isBaby(effectiveConfig.mode) && genders[outfitKey(p.name, effectiveConfig.babyOutfit)];
           if (gender) form.append("gender", gender);
+          const refs = refPicks[pickKey(effectiveConfig, p.name)];
+          if (refs && p.placed.role === "lead" && picksReferences(effectiveConfig.mode))
+            form.append("refs", JSON.stringify(refs));
           try {
             form.append("reference", await makeReference(p.file), "reference.jpg");
             await postForm(`/api/studio/upload?batch=${id}`, form);
@@ -800,7 +899,11 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
       const entries = zipEntriesFor(members);
       // The set's originals go in beside the AI images, in the same folder.
       const originals = sources.filter(
-        (s) => setKey(s.name) === key && !(isBaby(viewConfig.mode) && s.role === "supporting"),
+        (s) =>
+          setKey(s.name) === key &&
+          !(isBaby(viewConfig.mode) && s.role === "supporting") &&
+          // Detail photos only help the engine; the download stays as it was.
+          !(detailing && s.role !== "lead" && !isCampaignShot(s.name)),
       );
       for (const s of originals) entries.push({ name: s.name, url: sourceUrl(s.id, "original") });
       await saveZips(await buildZips(entries), `${safeArchiveName(folder)}-AI`);
@@ -1343,6 +1446,17 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
                         )
                       }
                       onBatchName={setBatchName}
+                      tasks={tasks}
+                      refPicks={refPicks}
+                      onRefPick={batch && (active || draft || uploading) ? undefined : pickRef}
+                      onDetail={
+                        batch && !active && !draft && !uploading
+                          ? (id, used) =>
+                              void action("sources/detail", { id, used }).catch((e) =>
+                                toast.error((e as Error).message),
+                              )
+                          : undefined
+                      }
                       skills={skills}
                       canAssignSkill={
                         !!batch && viewConfig.mode === "7" && batch.state !== "running"
@@ -1368,7 +1482,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
                   <TabsContent value="results">
                     <ResultsTab
                       tasks={tasks}
-                      sources={sources}
+                      sources={detailing ? sources.filter((s) => s.role !== "part") : sources}
                       mode={viewConfig.mode}
                       running={running}
                       selection={selection}

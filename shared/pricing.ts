@@ -78,7 +78,13 @@ export interface CostEstimate {
 }
 
 /** Cost of generating `images` more images under this config (one image per card, no retries). */
-export function estimateCost(c: Config, images: number, cards?: number[]): CostEstimate {
+export function estimateCost(
+  c: Config,
+  images: number,
+  cards?: number[],
+  /** Extra photos sent with all these images together (detail photos of the outfit). */
+  extraReferences = 0,
+): CostEstimate {
   const rate = rateFor(c.model);
   if (!rate || images <= 0)
     return { perImage: 0, total: 0, images, known: !!rate, economy: !!c.economy };
@@ -94,6 +100,7 @@ export function estimateCost(c: Config, images: number, cards?: number[]): CostE
     if (usesBuilder(c.mode) || isBaby(c.mode)) cost += PROMPT_BUILDER_COST;
     total += cost;
   }
+  total += (rate.perReference ?? 0) * extraReferences;
   return {
     perImage: total / list.length,
     total,

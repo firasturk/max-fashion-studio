@@ -7463,6 +7463,112 @@ body {
   }
 }
 
+/* Reference photos: ticked for the batch, and chosen per image. */
+.ref-ticked {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--ink-400);
+}
+.ref-ticked .text-button {
+  flex: none;
+}
+.ref-tick {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+}
+.ref-tick:disabled {
+  cursor: default;
+}
+.ref-tick > span {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  display: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: #fff;
+  background: #0859d4;
+}
+.mood-strip .ticked .ref-tick {
+  box-shadow: 0 0 0 2px #0859d4;
+}
+.mood-strip .ticked .ref-tick > span {
+  display: grid;
+}
+.ref-slots {
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgb(8 89 212 / 0.12);
+}
+.ref-slots > strong {
+  display: block;
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+.ref-slots > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.ref-slots button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 170px;
+  padding: 6px 14px 6px 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.ref-slots button.chosen,
+.ref-slots button:not(:disabled):hover {
+  border-color: #0859d4;
+}
+.ref-slots button:disabled {
+  cursor: default;
+}
+.ref-slots b {
+  display: block;
+  font-size: 13px;
+}
+.ref-slot-photo {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 56px;
+  overflow: hidden;
+  border-radius: 7px;
+  background: var(--line);
+}
+.ref-slot-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.ref-group {
+  margin: 4px 0 8px;
+  font-size: 13px;
+}
+
 /* Two-step verification: setup, the code screen and the Security page. */
 .ts-card {
   max-width: 460px;

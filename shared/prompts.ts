@@ -81,6 +81,8 @@ export interface PromptImages {
   twin?: number;
   /** AI Baby: how many flat lay photos of the outfit are attached, first in the list */
   outfit?: number;
+  /** Creative direction: how many photos with more detail of the outfit follow the first image. */
+  details?: number;
 }
 
 /** Scene for a given card, cycling through the scene list. */
@@ -467,6 +469,14 @@ export function buildEditorialPrompt(
         : "The attached first image is the reference photo of the outfit and model: keep every garment, the footwear and any accessory worn in it identical, nothing added or removed.",
   ];
   let idx = 2 + twin;
+  if (images.details) {
+    const last = idx + images.details - 1;
+    const which = images.details > 1 ? `Images ${idx} to ${last} show` : `Image ${idx} shows`;
+    roles.push(
+      `${which} the SAME outfit as image 1 in more detail (close-ups or other sides). Use ${images.details > 1 ? "them" : "it"} only to render the outfit accurately: fabric, texture, colour, print, collar, buttons, seams, pockets and trims. Image 1 alone decides which side of the outfit is seen, the framing and what is worn. Never copy the pose, crop, viewpoint or background from ${images.details > 1 ? "them" : "it"}, and add nothing that is not worn in image 1.`,
+    );
+    idx = last + 1;
+  }
   if (images.mood)
     roles.push(
       `Image ${idx++} is a visual reference: use it only for the background/setting, the lighting and the camera angle; its stance was already turned into the written pose above, so the pose comes from the written prompt, not from image 1 and not from a mix of the two. Never copy its clothing, face, hats, bags, accessories or exact spot. Keep the framing of image 1 (full body stays full body, three-quarter stays three-quarter, an upper-body crop stays upper-body, a lower-body crop stays lower-body, a back view stays a back view).${

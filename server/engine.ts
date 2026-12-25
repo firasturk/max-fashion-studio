@@ -69,6 +69,7 @@ import {
   isFootwear,
   isNoPrompt,
   type BabyGender,
+  BABY_POSES,
   type BabyPose,
   NP_BACKGROUNDS,
   NP_POSES,
@@ -113,6 +114,7 @@ import {
   refsForGender,
   chosenGender,
   babyPoses,
+  babyPoseOf,
   buildBabyPrompt,
   isBabyLibrary,
   outfitKey,
@@ -133,6 +135,13 @@ import {
   type FootReferenceKind,
 } from "@shared/footwear";
 import { productKey, shotNumber } from "@shared/naming";
+import {
+  MAX_DETAIL_PHOTOS,
+  parseRefPicks,
+  posesWithTicks,
+  tickedOnly,
+  usesDetailPhotos,
+} from "@shared/references";
 import { listSkills, resolveSkill } from "./skills";
 import { centeringApplies } from "@shared/prompts";
 import { OpenAIImageClient, isOpenAIModel, type ImageBytes } from "./openai";
@@ -185,6 +194,8 @@ interface SourceRow {
   gender: BabyGender | null;
   /** Footwear: JSON FootPicks matched to this shoe. */
   picks: string | null;
+  /** JSON RefPicks: the reference photo chosen for each image of the product. */
+  ref_picks: string | null;
 }
 
 const SUBMIT_TIMEOUT_MS = 3 * 60 * 1000; // processing without a request id for this long = lost (page reload, dropped tick)
@@ -352,9 +363,7 @@ async function finalizeInFlight(env: Env, batch: BatchRow, config: Config): Prom
         });
         // An interrupted submission costs nothing: the attempt's estimate is taken back, and it
         // gets more automatic tries than an engine failure.
-        const estimate =
-          estimateCost(taskConfig(config, task), 1, [task.card]).total +
-          (task.edit || task.recenter ? 0.008 : 0);
+        const estimate = await attemptPrice(env, taskConfig(config, task), task);
         await run(
           env.DB,
           "UPDATE tasks SET cost = MAX(0, cost - ?) WHERE id = ?",
@@ -612,10 +621,7 @@ async function settleFailedAttempt(
   task: TaskRow,
   e: unknown,
 ): Promise<void> {
-  const refund =
-    estimateCost({ ...config, model: config.model || (await resolveEngineModel(env)) }, 1, [
-      task.card,
-    ]).total + (task.edit || task.recenter ? 0.008 : 0);
+  const refund = await attemptPrice(env, config, task);
   await run(env.DB, "UPDATE tasks SET cost = MAX(0, cost - ?) WHERE id = ?", refund, task.id);
   const message = errorMessage(e, "Generation failed.");
   console.error(
@@ -864,9 +870,7 @@ async function submitNext(
       task.id,
     );
     if (!claimed) continue;
-    const attemptCost =
-      estimateCost({ ...cfg, model: cfg.model || (await resolveEngineModel(env)) }, 1, [task.card])
-        .total + (task.edit || task.recenter ? 0.008 : 0);
+    const attemptCost = await attemptPrice(env, cfg, task);
     await run(env.DB, "UPDATE tasks SET cost = cost + ? WHERE id = ?", attemptCost, task.id);
     try {
       const requestId = tFal
@@ -1153,7 +1157,7 @@ async function ensureBrief(
     skill: skillId,
     skillDef: skillId === "zaid" ? undefined : await resolveSkill(env, skillId),
     zaid: config.mode === "7",
-    references: library.map((r) => r.id),
+    references: (config.mode === "7" ? tickedOnly(library, config.refs) : library).map((r) => r.id),
     usedReferences,
     direction: config.mode === "7" ? config.prompt : undefined,
     rules: config.mode === "7" ? await directionRules(env) : undefined,
@@ -1170,20 +1174,23 @@ async function ensureBrief(
     backView: check.backView,
   };
   // A saved look leads instead of the reference photos: same scene, pose and light, no mood photo.
-  const look = config.look
-    ? await first<{
-        name: string;
-        prompt: string;
-        negative: string;
-        scene: string;
-        pose: string;
-        light: string;
-      }>(
-        env.DB,
-        "SELECT name, prompt, negative, scene, pose, light FROM looks WHERE id = ?",
-        config.look,
-      )
-    : null;
+  // A reference photo chosen for this image comes before both.
+  const chosen = config.mode === "7" ? await chosenReference(env, source, task.card) : null;
+  const look =
+    config.look && !chosen
+      ? await first<{
+          name: string;
+          prompt: string;
+          negative: string;
+          scene: string;
+          pose: string;
+          light: string;
+        }>(
+          env.DB,
+          "SELECT name, prompt, negative, scene, pose, light FROM looks WHERE id = ?",
+          config.look,
+        )
+      : null;
   if (look) req.look = look;
   // Draw the scene here so the mood photo attached to the builder is the one the text names.
   const leader = await setLeader(env, batch, task, source);
@@ -1194,9 +1201,11 @@ async function ensureBrief(
       : undefined;
   const plan = leaderBrief
     ? { scene: leaderBrief.scene || null, mood: leaderMood }
-    : look
-      ? { scene: look.scene || null }
-      : planRun(req);
+    : chosen
+      ? { scene: null, mood: chosen.id }
+      : look
+        ? { scene: look.scene || null }
+        : planRun(req);
   req.scene = plan.scene;
   if (plan.mood) {
     req.reference = plan.mood;
@@ -1557,6 +1566,55 @@ async function outfitParts(
   return rows.filter((r) => outfitKey(r.name, config.babyOutfit) === key && r.baby === source.baby);
 }
 
+/** Creative direction: the photos that show more of the outfit this photo leads, in name order. */
+async function detailParts(
+  env: Env,
+  config: Pick<Config, "mode">,
+  source: Pick<SourceRow, "id" | "name">,
+): Promise<SourceRow[]> {
+  if (!usesDetailPhotos(config.mode)) return [];
+  const rows = await all<SourceRow>(
+    env.DB,
+    "SELECT * FROM sources WHERE batch = (SELECT batch FROM sources WHERE id = ?) AND role = 'part' ORDER BY name",
+    source.id,
+  );
+  const key = productKey(source.name);
+  return rows.filter((r) => productKey(r.name) === key).slice(0, MAX_DETAIL_PHOTOS);
+}
+
+/** Estimated price of one attempt at an image, its detail photos and correction included. */
+async function attemptPrice(env: Env, config: Config, task: TaskRow): Promise<number> {
+  const source = usesDetailPhotos(config.mode)
+    ? await first<{ id: string; name: string }>(
+        env.DB,
+        "SELECT id, name FROM sources WHERE id = ?",
+        task.source,
+      )
+    : null;
+  const details = source ? (await detailParts(env, config, source)).length : 0;
+  const cfg = { ...config, model: config.model || (await resolveEngineModel(env)) };
+  return (
+    estimateCost(cfg, 1, [task.card], details).total + (task.edit || task.recenter ? 0.008 : 0)
+  );
+}
+
+/** The reference photo the team chose for this image, while it is still in the library. */
+async function chosenReference(
+  env: Env,
+  source: SourceRow,
+  card: number,
+): Promise<{ id: string; skill: string } | null> {
+  const id = parseRefPicks(source.ref_picks)[card];
+  if (!id) return null;
+  return (
+    (await first<{ id: string; skill: string }>(
+      env.DB,
+      "SELECT id, skill FROM refs WHERE id = ?",
+      id,
+    )) ?? null
+  );
+}
+
 /**
  * What a footwear image is made from: the other photos of the shoe, then the references matched to
  * it, in engine order. The flat lay takes the background, the model the outfit and the scene.
@@ -1674,11 +1732,34 @@ async function babyPlan(
       return plan;
     }
   }
-  const chosen = babyPoses(config);
-  const refs = await all<{ id: string; skill: string; gender: string | null }>(
+  const library = await all<{ id: string; skill: string; gender: string | null }>(
     env.DB,
-    `SELECT id, skill, gender FROM refs WHERE skill IN (${chosen.map(() => "?").join(", ")}) ORDER BY created`,
-    ...chosen.map(libraryOf),
+    `SELECT id, skill, gender FROM refs WHERE skill IN (${BABY_POSES.map(() => "?").join(", ")}) ORDER BY created`,
+    ...BABY_POSES.map(libraryOf),
+  );
+  // The photo the team chose for this image also gives the pose.
+  const picked = await chosenReference(env, source, task.card);
+  const pickedPose = picked && babyPoseOf(picked.skill);
+  if (picked && pickedPose) {
+    const plan: BabyPlan = {
+      baby: true,
+      pose: pickedPose,
+      ref: picked.id,
+      outfit: await readOutfit(env, source, parts),
+      notes: await referenceNotes(env, picked.id, "baby"),
+    };
+    task.brief = JSON.stringify(plan);
+    await run(env.DB, "UPDATE tasks SET brief = ? WHERE id = ?", task.brief, task.id);
+    return plan;
+  }
+  const ticked = new Set(config.refs ?? []);
+  const chosen = posesWithTicks(
+    babyPoses(config),
+    BABY_POSES.filter((p) => library.some((r) => r.skill === libraryOf(p) && ticked.has(r.id))),
+  );
+  const refs = tickedOnly(
+    library.filter((r) => chosen.some((p) => libraryOf(p) === r.skill)),
+    config.refs,
   );
   const poses = chosen.filter((p) => refs.some((r) => r.skill === libraryOf(p)));
   const pose = babyPoseFor(poses, task.card);
@@ -2186,6 +2267,7 @@ async function submitTask(
     pose: false,
     twin: 0,
     outfit: 0,
+    details: 0,
   };
   if (swatchHex) {
     imageUrls.push(await swatchEngineUrl(env, client, swatchHex));
@@ -2231,6 +2313,10 @@ async function submitTask(
   }
   if (SKILL_MODES.has(config.mode)) {
     const brief = await ensureBrief(env, batch, config, task, source);
+    for (const s of await detailParts(env, config, source)) {
+      imageUrls.push(await sourceEngineUrl(env, client, s));
+      roles.details++;
+    }
     if (brief.mood) {
       imageUrls.push(await referenceEngineUrl(env, client, brief.mood));
       roles.mood = true;
@@ -2406,6 +2492,7 @@ async function submitOpenAITask(
     pose: false,
     twin: 0,
     outfit: 0,
+    details: 0,
   };
   if (swatchHex) {
     images.push(await swatchBytes(swatchHex));
@@ -2447,6 +2534,10 @@ async function submitOpenAITask(
   }
   if (SKILL_MODES.has(config.mode)) {
     const brief = await ensureBrief(env, batch, config, task, source);
+    for (const s of await detailParts(env, config, source)) {
+      images.push(await sourceBytes(env, s));
+      roles.details++;
+    }
     if (brief.mood) {
       images.push(await referenceBytes(env, brief.mood));
       roles.mood = true;
@@ -2845,6 +2936,7 @@ async function collectReferenceKeys(
     pose: false,
     twin: 0,
     outfit: 0,
+    details: 0,
   };
   if (swatchHex) {
     keys.push(await swatchKey(env, swatchHex));
@@ -2885,6 +2977,10 @@ async function collectReferenceKeys(
   }
   if (SKILL_MODES.has(config.mode)) {
     const brief = await ensureBrief(env, batch, config, task, source);
+    for (const s of await detailParts(env, config, source)) {
+      keys.push(s.reference_key || s.key);
+      roles.details++;
+    }
     if (brief.mood) {
       const ref = await first<{ key: string }>(
         env.DB,

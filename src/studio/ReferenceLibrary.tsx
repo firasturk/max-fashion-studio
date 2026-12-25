@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ImagePlus, LoaderCircle, X } from "lucide-react";
+import { Check, ImagePlus, LoaderCircle, X } from "lucide-react";
 import { toast } from "sonner";
 import { track } from "@/lib/track";
 import { del, get, put } from "@/api";
 import { gendersWithoutRefs } from "@shared/baby";
 import type { BabyGender } from "@shared/config";
+import { MAX_TICKED } from "@shared/references";
 import { makeReference } from "@/lib/image";
 
 interface Reference {
@@ -35,6 +36,8 @@ export default function ReferenceLibrary({
   hint = "Each image borrows background, pose and lighting from one of them, rotating so results differ; clothes, hats, bags and accessories are never copied.",
   onChanged,
   genders,
+  ticked,
+  onTicked,
 }: {
   skill: string;
   title: string;
@@ -44,6 +47,10 @@ export default function ReferenceLibrary({
   onChanged?: (count: number) => void | Promise<void>;
   /** AI Baby: what the batch needs. Each photo then gets a Boy, Girl or Both label. */
   genders?: (BabyGender | null | undefined)[];
+  /** Photos ticked for this batch, of any library: the batch then uses only those. */
+  ticked?: string[];
+  /** Left out while the settings are locked. */
+  onTicked?: (ids: string[]) => void;
 }) {
   const [items, setItems] = useState<Reference[]>([]);
   const [busy, setBusy] = useState(false);
@@ -116,6 +123,7 @@ export default function ReferenceLibrary({
       await del(`/api/studio/references/${id}`);
       track("reference", { action: "removed", library: skill, id });
       setItems((l) => l.filter((r) => r.id !== id));
+      if (ticked?.includes(id)) onTicked?.(ticked.filter((t) => t !== id));
       await onChanged?.(items.length - 1);
     } catch (e) {
       toast.error((e as Error).message);
@@ -151,15 +159,38 @@ export default function ReferenceLibrary({
           {items.map((r) => (
             <figure
               key={r.id}
+              className={ticked?.includes(r.id) ? "ticked" : undefined}
               onMouseEnter={(e) => setPreview({ item: r, x: e.clientX, y: e.clientY })}
               onMouseMove={(e) => setPreview({ item: r, x: e.clientX, y: e.clientY })}
               onMouseLeave={() => setPreview(null)}
             >
-              <img
-                src={`/api/studio/references/${r.id}/file`}
-                alt={r.name ?? "reference"}
-                loading="lazy"
-              />
+              {ticked ? (
+                <button
+                  type="button"
+                  className="ref-tick"
+                  aria-pressed={ticked.includes(r.id)}
+                  aria-label={`Use only ${r.name ?? "this photo"}`}
+                  disabled={!onTicked}
+                  onClick={() =>
+                    onTicked?.(
+                      ticked.includes(r.id)
+                        ? ticked.filter((t) => t !== r.id)
+                        : [...ticked, r.id].slice(-MAX_TICKED),
+                    )
+                  }
+                >
+                  <img src={`/api/studio/references/${r.id}/file`} alt="" loading="lazy" />
+                  <span>
+                    <Check size={12} />
+                  </span>
+                </button>
+              ) : (
+                <img
+                  src={`/api/studio/references/${r.id}/file`}
+                  alt={r.name ?? "reference"}
+                  loading="lazy"
+                />
+              )}
               <button
                 type="button"
                 className="mood-remove"

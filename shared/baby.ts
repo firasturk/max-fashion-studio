@@ -47,6 +47,13 @@ export function isBabyLibrary(id: string): boolean {
   return /^baby-(standing|seated|lying)(-c[0-9a-f]{8})?$/.test(id);
 }
 
+/** The pose of a baby library; null for any other library. */
+export function babyPoseOf(library: string): BabyPose | null {
+  return isBabyLibrary(library)
+    ? (BABY_POSES.find((p) => library.startsWith(`baby-${p}`)) ?? null)
+    : null;
+}
+
 /** The poses a batch uses, in library order. */
 export function babyPoses(c: Pick<Config, "babyPoses">): BabyPose[] {
   return c.babyPoses ? BABY_POSES.filter((p) => c.babyPoses!.includes(p)) : [...BABY_POSES];
@@ -177,7 +184,7 @@ export function cardsForSource(c: Config, baby: number | null | undefined): numb
   return isBaby(c.mode) && baby ? 1 : cardsPerSource(c);
 }
 
-type Picked = Omit<OutfitPhoto, "selected"> & { role: "lead" | "supporting" };
+type Picked = Omit<OutfitPhoto, "selected"> & { role: "lead" | "part" | "supporting" };
 
 export function placePicked(photos: Picked[], by: BabyGrouping | undefined): OutfitPlace[] {
   return placeOutfits(

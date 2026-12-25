@@ -117,6 +117,13 @@ import { configSchema } from "@shared/config-schema";
 import { buildPrompt } from "@shared/prompts";
 import { stemOf, stemKey, isValidSourceName, relativeUploadName } from "@shared/naming";
 import { insertSource } from "./sources";
+import { pickReference, setDetail, sortDetails } from "./references";
+import {
+  MAX_DETAIL_SORT,
+  parseRefPicks,
+  picksReferences,
+  usesDetailPhotos,
+} from "@shared/references";
 import {
   MAX_SORT_PHOTOS,
   SORT_INSTRUCTION,
@@ -191,7 +198,7 @@ async function batchPayload(env: Env, b: BatchRow) {
   const [sources, tasks] = await Promise.all([
     all<Source>(
       env.DB,
-      "SELECT id, name, mime, size, role, created, skill, baby, gender, picks FROM sources WHERE batch = ? ORDER BY name",
+      "SELECT id, name, mime, size, role, created, skill, baby, gender, picks, ref_picks FROM sources WHERE batch = ? ORDER BY name",
       b.id,
     ),
     all<Task>(
@@ -1181,6 +1188,59 @@ studioRoutes.post("/baby-sort", async (c) => {
   return c.json({ sort: parsePhotoSort(answer, photos.length) });
 });
 
+/** Creative direction: which photos of a product show more of the outfit; the first `main` are the main ones. */
+studioRoutes.post("/detail-sort", async (c) => {
+  const form = await c.req.formData();
+  const files = form.getAll("file");
+  const main = Number(form.get("main"));
+  if (files.length < 2 || files.length > MAX_DETAIL_SORT)
+    throw new StudioError(`Send between 2 and ${MAX_DETAIL_SORT} photos of one product.`);
+  if (!Number.isInteger(main) || main < 0 || main > files.length)
+    throw new StudioError("Invalid number of main photos.");
+  const photos = [];
+  for (const raw of files) {
+    const f = checkImage(raw, MAX_REFERENCE, "Photo");
+    photos.push({ bytes: await f.arrayBuffer(), mime: f.type });
+  }
+  return c.json({ sort: await sortDetails(c.env, photos, main) });
+});
+
+/** A saved batch whose photos may change now. */
+async function restingBatch(env: Env, user: User, id: string) {
+  const b = await ownedBatch(env, user, id);
+  if (b.state === "running") throw new StudioError("Pause the batch before changing this.", 409);
+  return { b, config: JSON.parse(b.config) as Config };
+}
+
+studioRoutes.post("/references/pick", async (c) => {
+  const { batch, id, card, ref } = await body(
+    c,
+    z.object({
+      batch: z.string().min(1),
+      id: z.string().min(1),
+      card: z.number().int().min(1).max(9),
+      ref: z.string().min(1).max(80).nullable(),
+    }),
+  );
+  const { b, config } = await restingBatch(c.env, c.get("user"), batch);
+  if (!picksReferences(config.mode))
+    throw new StudioError("This approach does not use a reference per image.");
+  await pickReference(c.env, b.id, config, id, card, ref);
+  return c.json(await batchPayload(c.env, b));
+});
+
+studioRoutes.post("/sources/detail", async (c) => {
+  const { batch, id, used } = await body(
+    c,
+    z.object({ batch: z.string().min(1), id: z.string().min(1), used: z.boolean() }),
+  );
+  const { b, config } = await restingBatch(c.env, c.get("user"), batch);
+  if (!usesDetailPhotos(config.mode))
+    throw new StudioError("This approach does not use detail photos.");
+  await setDetail(c.env, b.id, config, id, used);
+  return c.json(await batchPayload(c.env, b));
+});
+
 /* AI Baby special collections and footwear categories: named sets of reference photos. */
 const collectionName = z.object({ name: z.string().trim().min(1).max(60) });
 
@@ -1989,11 +2049,14 @@ studioRoutes.post("/upload", async (c) => {
   const role =
     sent === "supporting"
       ? "supporting"
-      : sent === "part" && usesFlatLays(config.mode)
+      : sent === "part" && (usesFlatLays(config.mode) || usesDetailPhotos(config.mode))
         ? "part"
         : "lead";
   const baby = isBaby(config.mode) ? Number(form.get("baby")) : 0;
   const gender = isBaby(config.mode) ? BABY_GENDERS.find((g) => g === form.get("gender")) : null;
+  const refPicks = picksReferences(config.mode)
+    ? parseRefPicks(String(form.get("refs") ?? ""))
+    : {};
   const id = uuid();
   const key = `${user.id}/${b.id}/source/${id}`;
   await c.env.BUCKET.put(key, f.stream(), { httpMetadata: { contentType: f.type } });
@@ -2022,6 +2085,7 @@ studioRoutes.post("/upload", async (c) => {
       role,
       baby: Number.isInteger(baby) && baby > 0 && baby < 100 ? baby : null,
       gender: gender ?? null,
+      refPicks: role === "lead" && Object.keys(refPicks).length ? JSON.stringify(refPicks) : null,
     });
   } catch (e) {
     await c.env.BUCKET.delete([key, ...(referenceKey ? [referenceKey] : [])]);

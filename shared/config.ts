@@ -106,6 +106,8 @@ export interface Config {
   babyGender?: BabyGender;
   /** Footwear: the category whose outfits and model scenes are used; a shoe may have its own. */
   footCategory?: string;
+  /** AI Baby and Creative direction: the only reference photos used; empty uses the whole library. */
+  refs?: string[];
 }
 
 export const FABRIC_CARD = 6;

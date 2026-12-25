@@ -1,4 +1,5 @@
 /** Pure helpers for the Drive inbox: folder links, delivery names, and the folder-to-skill memory. */
+import { productKey } from "./naming";
 
 /** The folder id inside a Drive link (or the id itself). */
 export function driveFolderId(link: string): string | null {
@@ -210,4 +211,29 @@ export function tidyPlan<T extends { id: string; relative: string }>(
     out[id] = choice;
   }
   return out;
+}
+
+/**
+ * The photos of a delivery that may show more of a product that is generated: in the same product
+ * folder, with the same product number, not a tag, and not left out by hand.
+ */
+export function detailCandidates<T extends { id: string; relative: string }>(
+  every: T[],
+  main: T[],
+  plan: FolderPlan = {},
+): { main: T[]; extra: T[] }[] {
+  const products = new Map<string, { main: T[]; extra: T[] }>();
+  for (const p of main) {
+    if (!p.relative.includes("/")) continue;
+    const key = productKey(p.relative);
+    const g = products.get(key) ?? { main: [], extra: [] };
+    g.main.push(p);
+    products.set(key, g);
+  }
+  const used = new Set(main.map((p) => p.id));
+  for (const p of every) {
+    const g = products.get(productKey(p.relative));
+    if (g && !used.has(p.id) && plan[p.id] !== "" && !isTagPhoto(p.relative)) g.extra.push(p);
+  }
+  return [...products.values()].filter((g) => g.extra.length > 0);
 }

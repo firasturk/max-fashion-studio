@@ -8,6 +8,8 @@ import { StudioError, errorMessage } from "./errors";
 import { all, first, now, run, uuid } from "./db";
 import { deleteSetting, getSetting, resolveEngineModel, setSetting } from "./settings";
 import { insertSource } from "./sources";
+import { sortDetails } from "./references";
+import { MAX_DETAIL_SORT, detailRoles, usesDetailPhotos } from "@shared/references";
 import { signValue } from "./signed";
 import { DEFAULT_CONFIG, validateConfig, type Config } from "@shared/config";
 import { stemKey, isValidSourceName } from "@shared/naming";
@@ -22,6 +24,7 @@ import {
   plannedPhotos,
   tidyPlan,
   viewNumber,
+  detailCandidates,
   type FolderPlan,
   type DriveRules,
   type SkillGuess,
@@ -1016,6 +1019,8 @@ async function configFor(env: Env, userId: string, skill: string): Promise<Confi
     identity: undefined,
     twin: undefined,
     twinHair: undefined,
+    // Reference photos are ticked per batch too.
+    refs: undefined,
   };
   if (!config.model) config.model = await resolveEngineModel(env);
   const problem = validateConfig(config);
@@ -1214,10 +1219,14 @@ export async function importFolder(env: Env, job: ImportJob): Promise<boolean> {
     if (!batch) return (void (await fail("The batch for this folder was deleted.")), false);
     if (!creds) return (void (await fail("Nobody is signed in to Google Drive any more.")), false);
     const config = JSON.parse(batch.config) as Config;
-    const planned = plannedPhotos(
-      await scanDelivery(creds, job.folder, fetch, (await driveInbox(env))?.driveId ?? ""),
-      planOf(row),
+    const plan = planOf(row);
+    const every = await scanDelivery(
+      creds,
+      job.folder,
+      fetch,
+      (await driveInbox(env))?.driveId ?? "",
     );
+    const planned = plannedPhotos(every, plan);
     const ownSkill = new Map(planned.map((x) => [x.photo.id, x.skill]));
     const photos = planned.map((x) => x.photo);
     const have = new Set(
@@ -1225,7 +1234,7 @@ export async function importFolder(env: Env, job: ImportJob): Promise<boolean> {
         await all<{ stem: string }>(env.DB, "SELECT stem FROM sources WHERE batch = ?", batch.id)
       ).map((s) => s.stem),
     );
-    let imported = have.size;
+    let imported = photos.filter((p) => have.has(stemKey(importName(row.name, p.relative)))).length;
     let skipped = 0;
     const todo: { photo: (typeof photos)[number]; name: string; stem: string }[] = [];
     for (const photo of photos) {
@@ -1293,6 +1302,11 @@ export async function importFolder(env: Env, job: ImportJob): Promise<boolean> {
     };
     await Promise.all([worker(), worker(), worker()]);
     if (out) return true;
+    if (
+      usesDetailPhotos(config.mode) &&
+      (await importDetails(env, creds, batch, config, row.name, every, photos, plan, have, started))
+    )
+      return true;
     await run(
       env.DB,
       "UPDATE drive_folders SET state = 'imported', imported = ?, skipped = ?, error = NULL, updated = ? WHERE id = ?",
@@ -1315,6 +1329,96 @@ export async function importFolder(env: Env, job: ImportJob): Promise<boolean> {
     await fail(errorMessage(e));
     return false;
   }
+}
+
+/**
+ * Creative direction: the other photos of every imported product are looked at once. Those that
+ * show more of the outfit are saved as detail photos, the rest as not used, so the choice can be
+ * changed in the batch and a continued import does not look at them again. A product whose photos
+ * cannot be read simply has no detail photos. Returns true when time ran out before the last one.
+ */
+async function importDetails(
+  env: Env,
+  creds: DriveAuth,
+  batch: { id: string; owner: string },
+  config: Config,
+  delivery: string,
+  every: DeliveryPhoto[],
+  main: DeliveryPhoto[],
+  plan: FolderPlan,
+  have: Set<string>,
+  started: number,
+): Promise<boolean> {
+  const products = [...detailCandidates(every, main, plan)];
+  let cursor = 0;
+  let saved = 0;
+  let out = false;
+  const worker = async () => {
+    while (cursor < products.length) {
+      if (now() - started > IMPORT_BUDGET_MS) return void (out = true);
+      const p = products[cursor++];
+      const stem = (x: DeliveryPhoto) => stemKey(importName(delivery, x.relative));
+      const fresh = p.extra
+        .slice(0, MAX_DETAIL_SORT - p.main.length)
+        .filter(
+          (x) =>
+            IMAGE_TYPES.includes(x.mimeType) &&
+            Number(x.size ?? 0) <= MAX_PHOTO &&
+            isValidSourceName(importName(delivery, x.relative)) &&
+            !have.has(stem(x)),
+        );
+      if (!fresh.length) continue;
+      try {
+        const list = [...p.main, ...fresh];
+        const copies = await Promise.all(list.map((x) => referenceCopy(creds, x.id)));
+        if (copies.some((x) => !x)) continue;
+        const sort = await sortDetails(
+          env,
+          copies.map((x) => x!),
+          p.main.length,
+        );
+        if (!sort) continue;
+        const roles = detailRoles(
+          { ...sort, unusable: [], best: null },
+          p.main.length,
+          list.length,
+        );
+        for (const [i, photo] of list.entries()) {
+          if (i < p.main.length || have.has(stem(photo))) continue;
+          const id = uuid();
+          const key = `${batch.owner}/${batch.id}/source/${id}`;
+          const media = await driveGet(
+            creds,
+            `/files/${encodeURIComponent(photo.id)}?alt=media&supportsAllDrives=true`,
+          );
+          const bytes = await media.arrayBuffer();
+          const copy = copies[i]!;
+          await env.BUCKET.put(key, bytes, { httpMetadata: { contentType: photo.mimeType } });
+          await env.BUCKET.put(`${key}.reference`, copy.bytes, {
+            httpMetadata: { contentType: copy.mime },
+          });
+          await insertSource(env, config, {
+            id,
+            batch: batch.id,
+            name: importName(delivery, photo.relative),
+            stem: stem(photo),
+            key,
+            referenceKey: `${key}.reference`,
+            mime: photo.mimeType,
+            size: bytes.byteLength,
+            role: roles[i] === "part" ? "part" : "supporting",
+          });
+          have.add(stem(photo));
+          saved++;
+        }
+      } catch (e) {
+        console.error("[drive import] detail photos", delivery, errorMessage(e));
+      }
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  // Without progress another run would only repeat the same failures.
+  return out && saved > 0;
 }
 
 /** A preview of one photo, only for photos the inbox itself listed (or handed a token for). */

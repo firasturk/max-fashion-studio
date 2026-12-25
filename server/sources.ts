@@ -21,12 +21,14 @@ export interface NewSource {
   baby?: number | null;
   /** AI Baby: boy or girl chosen for this product; null follows the batch. */
   gender?: BabyGender | null;
+  /** JSON RefPicks: the reference photo chosen for each image. */
+  refPicks?: string | null;
 }
 
 export async function insertSource(env: Env, config: Config, s: NewSource): Promise<void> {
   const statements = [
     env.DB.prepare(
-      "INSERT INTO sources (id, batch, name, stem, key, reference_key, mime, size, role, skill, baby, gender, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO sources (id, batch, name, stem, key, reference_key, mime, size, role, skill, baby, gender, ref_picks, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).bind(
       s.id,
       s.batch,
@@ -40,6 +42,7 @@ export async function insertSource(env: Env, config: Config, s: NewSource): Prom
       s.skill ?? null,
       s.baby ?? null,
       s.gender ?? null,
+      s.refPicks ?? null,
       now(),
     ),
   ];

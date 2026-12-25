@@ -1,9 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Check, ChevronDown, FolderOpen, Upload, X } from "lucide-react";
+import { isCampaignShot } from "@shared/paths";
 import { filesFromDrop, filesFromInput, type PickedFile } from "@/lib/files";
-import type { SkillInfo, Source } from "@shared/types";
+import type { SkillInfo, Source, Task } from "@shared/types";
 import Picker from "./Picker";
+import ReferenceSlots from "./ReferenceSlots";
+import {
+  MAX_DETAIL_PHOTOS,
+  parseRefPicks,
+  pickKey,
+  picksReferences,
+  usesDetailPhotos,
+  type RefPicks,
+} from "@shared/references";
 import { isBaby, isFootwear, type BabyGender, type Config } from "@shared/config";
 import {
   expectedImages,
@@ -18,7 +28,10 @@ export interface Pending {
   /** Relative path inside the batch, e.g. `Denim/MAX_001.jpg` for folder uploads. */
   name: string;
   url: string;
-  role: "lead" | "supporting";
+  /** part: Creative direction, a photo that only shows more of the outfit. */
+  role: "lead" | "part" | "supporting";
+  /** Creative direction: a folder photo that is not _01 or _02; it is only saved when used. */
+  extra?: boolean;
   /** AI Baby: which baby of the product wears it (1 when not set). */
   baby?: number;
   /** AI Baby: the studio is still looking at this photo. */
@@ -52,6 +65,10 @@ export default function SourcesTab({
   genders = {},
   onGender,
   onBatchName,
+  tasks = [],
+  refPicks = {},
+  onRefPick,
+  onDetail,
   skills = [],
   moodBoardHidden = false,
   moodBoardTitle,
@@ -67,7 +84,7 @@ export default function SourcesTab({
   sourceUrl: (id: string) => string;
   onFiles: (files: PickedFile[], root?: string | null) => void;
   onRemove: (url: string) => void;
-  onRole: (url: string, role: "lead" | "supporting") => void;
+  onRole: (url: string, role: Pending["role"]) => void;
   onRoles: (urls: string[], role: "lead" | "supporting") => void;
   /** AI Baby: choose which baby wears a photo. */
   onBaby?: (url: string, baby: number) => void;
@@ -77,6 +94,14 @@ export default function SourcesTab({
   genders?: Record<string, BabyGender>;
   /** Null follows the batch again. */
   onGender?: (key: string, gender: BabyGender | null) => void;
+  /** Images of the saved batch: a reference is fixed once its image is made. */
+  tasks?: Task[];
+  /** Reference photos chosen before saving, by product key. */
+  refPicks?: Record<string, RefPicks>;
+  /** Chooses the reference of one image; left out while nothing may change. `id` is a saved photo. */
+  onRefPick?: (key: string, card: number, ref: string | null, id?: string) => Promise<void> | void;
+  /** Saved Creative direction batch: use a photo for outfit detail, or not. */
+  onDetail?: (id: string, used: boolean) => void;
   /** Skills offered per photo in a saved Zaid creative direction batch. */
   skills?: SkillInfo[];
   /** The Mood board entry is hidden: it is not offered for assignment. */
@@ -163,6 +188,60 @@ export default function SourcesTab({
   }, [clearAll, pending, onRoles]);
   const baby = isBaby(config.mode);
   const footwear = isFootwear(config.mode);
+  const details = usesDetailPhotos(config.mode);
+  const looking = details && pending.some((p) => p.sorting);
+  /** The reference choices of the products in one folder. */
+  function referenceRows(names: string[]) {
+    if (!picksReferences(config.mode)) return null;
+    const keys = [...new Set(names.map((n) => pickKey(config, n)))];
+    return keys.map((key) => {
+      const label = outfitLabel(names.find((n) => pickKey(config, n) === key)!);
+      if (batchOpen) {
+        const leads = sources.filter((s) => s.role === "lead" && pickKey(config, s.name) === key);
+        if (!leads.length) return null;
+        const ids = new Set(leads.map((s) => s.id));
+        return (
+          <ReferenceSlots
+            key={key}
+            config={config}
+            label={label}
+            skill={leads[0].skill}
+            babies={leads.map((s) => s.baby)}
+            picks={parseRefPicks(leads.find((s) => s.ref_picks)?.ref_picks)}
+            made={tasks
+              .filter((t) => ids.has(t.source) && (!!t.output || t.status === "processing"))
+              .map((t) => t.card)}
+            onPick={onRefPick && ((card, ref) => onRefPick(key, card, ref, leads[0].id))}
+          />
+        );
+      }
+      const mine = pending.filter((p) => pickKey(config, p.name) === key);
+      if (mine.some((p) => p.sorting)) return null;
+      const leads = mine.filter((p) => (baby ? placeOf.get(p.url) : p)?.role === "lead");
+      if (!leads.length) return null;
+      return (
+        <ReferenceSlots
+          key={key}
+          config={config}
+          label={label}
+          babies={leads.map((p) => placeOf.get(p.url)?.baby)}
+          picks={refPicks[key] ?? {}}
+          made={[]}
+          onPick={uploading || !onRefPick ? undefined : (card, ref) => onRefPick(key, card, ref)}
+        />
+      );
+    });
+  }
+  const DETAIL_LIMIT = `At most ${MAX_DETAIL_PHOTOS} detail photos per product.`;
+  /** Creative direction: main photo, outfit detail or not used. */
+  function changeRole(p: Pending, role: Pending["role"]) {
+    const key = pickKey(config, p.name);
+    const used = pending.filter((x) => x.role === "part" && pickKey(config, x.name) === key);
+    if (role === "part" && used.length >= MAX_DETAIL_PHOTOS) return void toast.error(DETAIL_LIMIT);
+    onRole(p.url, role);
+  }
+  /** "All" selects the usual photos: extra folder photos would each add paid images. */
+  const usual = (list: Pending[]) => list.filter((p) => !p.extra).map((p) => p.url);
   const shoePlaces = footwear ? placePicked(pending, "product") : [];
   const leadShoe = new Set(
     pending.filter((_, i) => shoePlaces[i]?.role === "lead").map((p) => p.url),
@@ -361,26 +440,23 @@ export default function SourcesTab({
               ? sorting
                 ? " · sorting the photos into babies…"
                 : ` · ${babies} ${babies === 1 ? "baby" : "babies"}. Check the ticks and the baby numbers before saving.`
-              : footwear
-                ? ` · ${leadShoe.size} ${leadShoe.size === 1 ? "pair" : "pairs"} of shoes. Untick photos of boxes and tags.`
-                : " for generation"}
+              : looking
+                ? " for generation · looking for outfit details…"
+                : footwear
+                  ? ` · ${leadShoe.size} ${leadShoe.size === 1 ? "pair" : "pairs"} of shoes. Untick photos of boxes and tags.`
+                  : " for generation"}
           </span>
           <div className="selection-actions">
             <button
               className="text-button"
-              disabled={uploading || sorting || leads === pending.length}
-              onClick={() =>
-                onRoles(
-                  pending.map((p) => p.url),
-                  "lead",
-                )
-              }
+              disabled={uploading || sorting || looking || leads === pending.length}
+              onClick={() => onRoles(usual(pending), "lead")}
             >
               Select all
             </button>
             <button
               className="text-button"
-              disabled={uploading || sorting || leads === 0}
+              disabled={uploading || sorting || looking || leads === 0}
               onClick={() =>
                 onRoles(
                   pending.map((p) => p.url),
@@ -449,6 +525,7 @@ export default function SourcesTab({
                   </button>
                 </header>
               ) : null}
+              {!collapsed.has(dir) && referenceRows(list.map((s) => s.name))}
               {!collapsed.has(dir) && (
                 <div className="image-grid">
                   {list.map((s) => (
@@ -483,7 +560,7 @@ export default function SourcesTab({
                         <strong title={s.name}>{s.name.split("/").pop()}</strong>
                         <span>
                           {s.role === "supporting"
-                            ? baby || footwear
+                            ? baby || footwear || (details && !isCampaignShot(s.name))
                               ? "Not used"
                               : "Kept original only"
                             : baby
@@ -491,13 +568,29 @@ export default function SourcesTab({
                                 ? `Worn by baby ${s.baby}`
                                 : "Used for the outfit"
                               : s.role === "part"
-                                ? "Another angle"
+                                ? details
+                                  ? "Outfit detail"
+                                  : "Another angle"
                                 : "Generated"}
                           {baby && s.role !== "supporting" && s.gender
                             ? ` · ${genderWord(s.gender)}`
                             : ""}
-                          {canAssignSkill && ` · ${skillTitle(s.skill ?? config.skill)}`}
+                          {canAssignSkill &&
+                            s.role === "lead" &&
+                            ` · ${skillTitle(s.skill ?? config.skill)}`}
                         </span>
+                        {details && s.role !== "lead" && onDetail && (
+                          <label className="baby-pick">
+                            <select
+                              aria-label={`Use of ${s.name.split("/").pop()}`}
+                              value={s.role}
+                              onChange={(e) => onDetail(s.id, e.target.value === "part")}
+                            >
+                              <option value="part">Outfit detail</option>
+                              <option value="supporting">Not used</option>
+                            </select>
+                          </label>
+                        )}
                       </div>
                     </article>
                   ))}
@@ -536,7 +629,7 @@ export default function SourcesTab({
                     <button
                       className="text-button"
                       disabled={uploading || picked === list.length || list.some((p) => p.sorting)}
-                      onClick={() => onRoles(urls, "lead")}
+                      onClick={() => onRoles(usual(list), "lead")}
                     >
                       All
                     </button>
@@ -549,12 +642,16 @@ export default function SourcesTab({
                     </button>
                   </div>
                 </header>
+                {open && referenceRows(list.map((p) => p.name))}
                 {open && (
                   <div className="image-grid">
                     {list.map((p) => {
                       const on = p.role === "lead";
                       return (
-                        <article className={`image-card ${on ? "" : "skipped"}`} key={p.url}>
+                        <article
+                          className={`image-card ${p.role === "supporting" ? "skipped" : ""}`}
+                          key={p.url}
+                        >
                           <div className="photo-frame">
                             <img src={p.url} alt={p.name} />
                             <label
@@ -581,13 +678,19 @@ export default function SourcesTab({
                               <X size={14} />
                             </button>
                             <span className="image-label">
-                              {baby || footwear
+                              {details
                                 ? on
-                                  ? "USE"
-                                  : "NOT USED"
-                                : on
-                                  ? "GENERATE"
-                                  : "ORIGINAL ONLY"}
+                                  ? "MAIN PHOTO"
+                                  : p.role === "part"
+                                    ? "OUTFIT DETAIL"
+                                    : "NOT USED"
+                                : baby || footwear
+                                  ? on
+                                    ? "USE"
+                                    : "NOT USED"
+                                  : on
+                                    ? "GENERATE"
+                                    : "ORIGINAL ONLY"}
                             </span>
                           </div>
                           <div className="image-info">
@@ -607,10 +710,30 @@ export default function SourcesTab({
                                     : leadShoe.has(p.url)
                                       ? `Results ${outfitLabel(p.name)}_0_1 and _0_2`
                                       : "Another angle of these shoes"
-                                  : on
-                                    ? "Selected for generation"
-                                    : "Kept in export, not generated"}
+                                  : details && p.sorting
+                                    ? "Looking at this photo…"
+                                    : p.role === "part"
+                                      ? "Shows more of the outfit"
+                                      : on
+                                        ? "Selected for generation"
+                                        : p.extra
+                                          ? "Not used"
+                                          : "Kept in export, not generated"}
                             </span>
+                            {details && !p.sorting && (
+                              <label className="baby-pick">
+                                <select
+                                  aria-label={`Use of ${p.name.split("/").pop()}`}
+                                  value={p.role}
+                                  disabled={uploading}
+                                  onChange={(e) => changeRole(p, e.target.value as Pending["role"])}
+                                >
+                                  <option value="lead">Main photo</option>
+                                  <option value="part">Outfit detail</option>
+                                  <option value="supporting">Not used</option>
+                                </select>
+                              </label>
+                            )}
                             {baby && on && !p.sorting && (
                               <label className="baby-pick">
                                 Worn by

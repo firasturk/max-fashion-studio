@@ -657,11 +657,19 @@ export default function CreativePanel({
           )}
           {currentSkill && !config.look && (
             <Suspense fallback={null}>
+              {config.mode === "7" && (
+                <TickedNote
+                  count={config.refs?.length ?? 0}
+                  onClear={locked ? undefined : () => onChange({ refs: [] })}
+                />
+              )}
               <ReferenceLibrary
                 key={currentSkill.id}
                 skill={currentSkill.id}
                 title={isZaidEntry ? "Mood board" : `${currentSkill.title} reference library`}
                 onChanged={libraryChanged}
+                ticked={config.mode === "7" ? (config.refs ?? []) : undefined}
+                onTicked={locked ? undefined : (refs) => onChange({ refs })}
               />
             </Suspense>
           )}
@@ -810,6 +818,10 @@ export default function CreativePanel({
             locked={locked}
             onChange={(babyCollection) => onChange({ babyCollection })}
           />
+          <TickedNote
+            count={config.refs?.length ?? 0}
+            onClear={locked ? undefined : () => onChange({ refs: [] })}
+          />
           <Suspense fallback={null}>
             {BABY_POSES.map((p) => (
               <ReferenceLibrary
@@ -818,6 +830,8 @@ export default function CreativePanel({
                 title={`${BABY_POSE_LABEL[p]} baby`}
                 genders={poses.includes(p) ? [config.babyGender ?? "auto", ...productGenders] : []}
                 hint="Each image follows the pose, background and look of one of them; the baby is always a new one and the clothes are never copied."
+                ticked={config.refs ?? []}
+                onTicked={locked ? undefined : (refs) => onChange({ refs })}
               />
             ))}
           </Suspense>
@@ -1166,6 +1180,24 @@ function ModelChoice({
             />
           )}
         </>
+      )}
+    </div>
+  );
+}
+
+/** Reference photos: whether the batch uses the whole library or only the ticked photos. */
+function TickedNote({ count, onClear }: { count: number; onClear?: () => void }) {
+  return (
+    <div className="ref-ticked">
+      <span>
+        {count
+          ? `Only ${count} ticked reference photo${count === 1 ? "" : "s"}`
+          : "Reference photos: automatic. Click one to use only that."}
+      </span>
+      {count > 0 && onClear && (
+        <button type="button" className="text-button" onClick={onClear}>
+          Use all
+        </button>
       )}
     </div>
   );

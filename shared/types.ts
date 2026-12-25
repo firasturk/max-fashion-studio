@@ -60,6 +60,8 @@ export interface Source {
   baby?: number | null;
   /** AI Baby: boy or girl chosen for this product; null follows the batch. */
   gender?: "auto" | "boy" | "girl" | null;
+  /** JSON RefPicks: the reference photo chosen for each image of the product. */
+  ref_picks?: string | null;
   /** Footwear: JSON FootPicks, the references matched to this shoe. */
   picks?: string | null;
   /** Skill this photo runs with inside a Zaid creative direction batch; null = the batch's skill. */

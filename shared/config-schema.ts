@@ -59,6 +59,7 @@ export const configSchema = z.object({
     .string()
     .regex(/^(c[0-9a-f]{8})?$/)
     .optional(),
+  refs: z.array(z.string().min(1).max(80)).max(200).optional(),
 });
 
 /** Compile-time check that the schema produces exactly the shared Config shape. */
