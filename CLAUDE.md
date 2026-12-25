@@ -17,6 +17,8 @@ steps. Do the technical work yourself and say what changed and where to click.
 - `server/`: Cloudflare Worker (Hono API). `engine.ts` runs batches and sends images to the engines,
   `assistant.ts` is the Studio chat, `skills.ts` the skills, `studio.ts` the API routes.
 - `src/`: React app. `shared/`: code used by both, including prompts and settings.
+- The numbers on the skill cards are only their order (`MODE_ORDER` in `shared/config.ts`). In the
+  code and below, "approach 7" means the fixed mode id: 7 Creative direction, 10 AI Baby, 11 Footwear.
 - `migrations/`: database changes, numbered. `tests/`: vitest.
 - A new `@shared/*` module also needs its alias in `wrangler.jsonc`.
 

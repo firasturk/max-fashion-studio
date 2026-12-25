@@ -6,6 +6,12 @@ export const SIZES = ["1K", "2K", "4K"] as const;
 export const OUTPUT_FORMATS = ["png", "jpg", "webp"] as const;
 export const MAX_COUNT = 6;
 export type Mode = (typeof MODES)[number];
+/** The order the team sees, most used first. The ids stay fixed: saved batches refer to them. */
+export const MODE_ORDER: Mode[] = ["7", "10", "11", "1", "2", "3", "4", "5", "6", "8", "9"];
+/** The number on an approach's card, for example "01": its place in the order. */
+export function modeNumber(id: Mode): string {
+  return String(MODE_ORDER.indexOf(id) + 1).padStart(2, "0");
+}
 /** Skill campaign approaches: 5 keeps the real model's face, 8 generates a new model. They share skills, references and notes. */
 export function isSkillCampaign(mode: string): boolean {
   return mode === "5" || mode === "8";

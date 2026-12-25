@@ -3,6 +3,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Eye, EyeOff, Pencil, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { post } from "@/api";
+import { modeNumber } from "@shared/config";
 import { MODES, type ModeInfo } from "./constants";
 import type { ModeOverride } from "@shared/types";
 
@@ -55,7 +56,7 @@ export default function ModeCards({
 
   function rename(m: ModeInfo) {
     const original = MODES.find((x) => x.id === m.id)!;
-    const title = window.prompt(`Name for approach ${m.id.padStart(2, "0")}:`, m.title);
+    const title = window.prompt(`Name for approach ${modeNumber(m.id)}:`, m.title);
     if (title === null) return;
     const caption = window.prompt("Short caption under the name:", m.caption);
     if (caption === null) return;
@@ -140,7 +141,7 @@ export default function ModeCards({
                   </>
                 )}
               </span>
-              <div className="mode-number">{m.id.padStart(2, "0")}</div>
+              <div className="mode-number">{modeNumber(m.id)}</div>
             </label>
           );
         })}

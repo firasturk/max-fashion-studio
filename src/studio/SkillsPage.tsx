@@ -1,7 +1,14 @@
 import { Suspense, lazy, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import { BABY_POSE_LABEL, babyLibrary } from "@shared/baby";
-import { BABY_POSES, isBaby, isFootwear, isNoPrompt, usesBuilder } from "@shared/config";
+import {
+  BABY_POSES,
+  isBaby,
+  isFootwear,
+  isNoPrompt,
+  modeNumber,
+  usesBuilder,
+} from "@shared/config";
 import { footOutfits, footScenes } from "@shared/footwear";
 import type { MoodBoardInfo, SkillInfo } from "@shared/types";
 import type { ModeInfo } from "./constants";
@@ -60,7 +67,7 @@ export default function SkillsPage({
                   e.currentTarget.style.display = "none";
                 }}
               />
-              <div className="mode-number">{m.id.padStart(2, "0")}</div>
+              <div className="mode-number">{modeNumber(m.id)}</div>
             </button>
           ))}
         </div>

@@ -12,8 +12,10 @@ import {
   Images,
   type LucideIcon,
 } from "lucide-react";
+import { MODE_ORDER } from "@shared/config";
 
 export interface ModeInfo {
+  /** Fixed: saved batches refer to it. The number on the card is the place in the list. */
   id: "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "11";
   title: string;
   caption: string;
@@ -125,6 +127,8 @@ export const FOOTWEAR_MODE_INFO: ModeInfo = {
     "From flat lay photos of shoes: the same shoes in a lifestyle setting, and a model from the waist down wearing them. The studio matches each pair with an outfit, a model scene and a background from your libraries, and you can change every choice before anything is generated.",
 };
 MODES.push(FOOTWEAR_MODE_INFO);
+
+MODES.sort((a, b) => MODE_ORDER.indexOf(a.id) - MODE_ORDER.indexOf(b.id));
 
 export const STATUS_LABEL: Record<string, string> = {
   queued: "Queued",
