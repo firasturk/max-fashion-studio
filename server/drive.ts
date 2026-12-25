@@ -342,7 +342,7 @@ interface DriveTokens {
   email: string;
 }
 
-/** Whoever reads Drive for the studio: the Google account that signed in on the Inbox page. */
+/** Whoever reads Drive for the studio: the Google account that signed in under Connection settings. */
 export interface DriveAuth {
   email: string;
   token: () => Promise<string>;
@@ -414,7 +414,7 @@ async function googleToken(client: DriveClient, form: Record<string, string>) {
     throw new StudioError(
       d.error === "invalid_client"
         ? "Google did not accept the Client ID or secret. Paste them again (step 1)."
-        : "Google did not accept the sign-in. Sign in again on the Inbox page.",
+        : "Google did not accept the sign-in. Sign in again in Connection settings, Drive.",
       428,
     );
   }
@@ -428,7 +428,7 @@ export async function driveCallback(env: Env, code: string, state: string): Prom
   await deleteSetting(env, PENDING_SETTING);
   const client = await driveClient(env);
   if (!client || !pending || !code || pending.state !== state || now() - pending.at > 10 * 60_000)
-    throw new StudioError("This sign-in link expired. Start again from the Inbox page.", 400);
+    throw new StudioError("This sign-in link expired. Start again from Connection settings, Drive.", 400);
   const d = await googleToken(client, {
     grant_type: "authorization_code",
     code,

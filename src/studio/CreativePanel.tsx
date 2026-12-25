@@ -490,7 +490,7 @@ export default function CreativePanel({
       {usesBuilder(config.mode) && (
         <>
           <div className="field-row">
-            <label className="field-label">Skill</label>
+            <label className="field-label">Look</label>
             <span className="field-row-actions">
               {currentSkill && (
                 <button
@@ -524,11 +524,11 @@ export default function CreativePanel({
                 className="text-button"
                 onClick={() => setSkillEditor({ open: true, skill: null })}
               >
-                <Plus size={13} /> New skill
+                <Plus size={13} /> New look
               </button>
             </span>
           </div>
-          <div className="skills" role="radiogroup" aria-label="Skill">
+          <div className="skills" role="radiogroup" aria-label="Look">
             {skillList.map((s) => (
               <div
                 key={s.id}
@@ -577,10 +577,10 @@ export default function CreativePanel({
               </div>
             ))}
           </div>
-          {rebuilding && <div className="prompt-tip">Updating the skill text from its photos…</div>}
+          {rebuilding && <div className="prompt-tip">Updating the look text from its photos…</div>}
           {currentSkill && (
             <div className="direction-choice">
-              <label className="field-label">Direction for this skill</label>
+              <label className="field-label">Direction for this look</label>
               <div className="segmented" role="radiogroup" aria-label="Direction">
                 <button
                   type="button"

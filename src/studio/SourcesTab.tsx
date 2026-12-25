@@ -57,6 +57,7 @@ export default function SourcesTab({
   batchName,
   sourceUrl,
   onFiles,
+  folderPicker,
   onRemove,
   onRole,
   onRoles,
@@ -83,6 +84,8 @@ export default function SourcesTab({
   batchName: string;
   sourceUrl: (id: string) => string;
   onFiles: (files: PickedFile[], root?: string | null) => void;
+  /** Filled with a way to open the folder picker from elsewhere on the page. */
+  folderPicker?: React.RefObject<(() => void) | null>;
   onRemove: (url: string) => void;
   onRole: (url: string, role: Pending["role"]) => void;
   onRoles: (urls: string[], role: "lead" | "supporting") => void;
@@ -113,6 +116,13 @@ export default function SourcesTab({
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!folderPicker) return;
+    folderPicker.current = () => folderInput.current?.click();
+    return () => {
+      folderPicker.current = null;
+    };
+  }, [folderPicker]);
   const PAGE = 48;
   const [limit, setLimit] = useState(PAGE);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
@@ -491,7 +501,7 @@ export default function SourcesTab({
             </button>
             <Picker
               value={assignTo}
-              label="Skill for the selected photos"
+              label="Look for the selected photos"
               disabled={assigning}
               items={skillChoices}
               render={skillTitle}
@@ -503,7 +513,7 @@ export default function SourcesTab({
               disabled={assigning || picked.size === 0}
               onClick={() => void assignPicked()}
             >
-              Use this skill
+              Use this look
             </button>
           </div>
         </div>

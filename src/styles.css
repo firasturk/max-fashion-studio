@@ -7701,3 +7701,114 @@ body {
   align-items: center;
   gap: 4px 10px;
 }
+
+/* New batch page: Drive strip on top, compact approach cards. */
+.nx-drive {
+  max-width: none;
+  gap: 12px;
+  padding-block: 0 22px;
+}
+.nx-drivebar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface);
+}
+.nx-drive .nx-group {
+  border-top: 0;
+}
+.nx-drive-settings {
+  padding-block: 10px;
+  max-width: none;
+}
+.modes {
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 12px;
+}
+.mode-card {
+  min-height: 124px;
+  padding: 12px 14px;
+}
+.mode-card > strong {
+  margin-top: 10px;
+}
+.modes-large .mode-card {
+  min-height: 180px;
+  border: 0;
+  font: inherit;
+  text-align: left;
+}
+.modes-large .mode-card > .mode-number {
+  right: 16px;
+}
+@media (max-width: 900px) {
+  .modes.modes-large {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    overflow: visible;
+  }
+}
+
+/* Skills page: one approach with its looks or reference photos. */
+.nx-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.nx-subhead h2 {
+  margin: 0;
+  font-size: 22px;
+}
+.nx-looks {
+  padding-block: 0;
+}
+.nx-photos {
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface);
+  padding: 16px 18px;
+}
+.nx-photos .mood-strip {
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+}
+.nx-photo-list {
+  display: grid;
+  gap: 18px;
+}
+
+/* Batch results: approve, ask for a change or make a video from the ticked images. */
+.results-toolbar {
+  flex-wrap: wrap;
+}
+.results-toolbar-actions {
+  flex-wrap: wrap;
+}
+.results-toolbar-actions .secondary.small,
+.change-note .primary.small {
+  padding: 5px 12px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+.change-note {
+  flex: 1 0 100%;
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+}
+.change-note textarea {
+  flex: 1;
+  min-width: 0;
+}
+.rail-health .rail-settings {
+  justify-content: center;
+  margin-top: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--rail-line);
+  border-radius: 100px;
+  font-weight: 500;
+}

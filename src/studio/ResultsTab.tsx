@@ -58,6 +58,8 @@ export default function ResultsTab({
   canAssignSkill = false,
   onAssignSkill,
   onReviseAll,
+  onApprove,
+  onVideo,
 }: {
   tasks: Task[];
   sources: Source[];
@@ -84,6 +86,10 @@ export default function ResultsTab({
   onAssignSkill?: (sourceIds: string[], skill: string | null) => Promise<void>;
   /** Re-run finished images (the chosen ones, or all of them) with one revision text. */
   onReviseAll?: (ids: string[], edit: string) => Promise<number>;
+  /** Mark images as approved. */
+  onApprove?: (ids: string[]) => Promise<void>;
+  /** Turn images into short clips. */
+  onVideo?: (tasks: Task[]) => void;
 }) {
   // Backdrop colour approach: find the results whose backdrop did not take the requested colour.
   const [checking, setChecking] = useState<{ done: number; total: number } | null>(null);
@@ -116,6 +122,43 @@ export default function ResultsTab({
       toast.error((e as Error).message);
     } finally {
       setChecking(null);
+    }
+  }
+  /** The note for "Ask for a change"; null while closed. */
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const chosen = tasks.filter((t) => t.output && selection.has(t.id));
+  const undecided = chosen.filter((t) => t.status === "ready" || t.status === "review");
+  const passed = tasks.filter((t) => t.output && t.status === "ready");
+  // Images already being remade are left out: they would be generated, and paid, twice.
+  const changeable = finished.filter((t) => selection.has(t.id));
+  async function approve(list: Task[]) {
+    if (!onApprove || !list.length) return;
+    setBusy(true);
+    try {
+      await onApprove(list.map((t) => t.id));
+      onClearSelection();
+      toast.success(`${list.length} image${list.length === 1 ? "" : "s"} approved.`);
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function askChange() {
+    if (!onReviseAll || !note?.trim() || !changeable.length) return;
+    setBusy(true);
+    try {
+      const n = await onReviseAll(
+        changeable.map((t) => t.id),
+        note.trim(),
+      );
+      setNote(null);
+      toast.success(`${n} image${n === 1 ? "" : "s"} sent back with your note.`);
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
     }
   }
   async function fixBackdrops() {
@@ -238,7 +281,7 @@ export default function ResultsTab({
         </div>
         <Progress value={(completed / tasks.length) * 100} />
       </div>
-      <div className="results-toolbar">
+      <div className={`results-toolbar ${chosen.length ? "choosing" : ""}`}>
         <p>
           {selection.size
             ? `${selection.size} selected`
@@ -268,17 +311,83 @@ export default function ResultsTab({
               Re-run {offList.length} selected with the right colour
             </button>
           )}
+          {onApprove && !selection.size && passed.length > 0 && (
+            <button
+              type="button"
+              className="secondary small"
+              disabled={busy}
+              onClick={() => void approve(passed)}
+            >
+              Approve {passed.length} that passed
+            </button>
+          )}
           {selection.size > 0 && (
             <button className="text-button" onClick={onClearSelection}>
               Clear selection
             </button>
           )}
+          {chosen.length > 0 && (
+            <>
+              {onApprove && (
+                <button
+                  type="button"
+                  className="secondary small"
+                  disabled={busy || !undecided.length}
+                  onClick={() => void approve(undecided)}
+                >
+                  Approve
+                </button>
+              )}
+              {onReviseAll && (
+                <button
+                  type="button"
+                  className="secondary small"
+                  disabled={busy || !changeable.length}
+                  aria-expanded={note !== null}
+                  onClick={() => setNote((n) => (n === null ? "" : null))}
+                >
+                  Ask for a change
+                </button>
+              )}
+              {onVideo && (
+                <button
+                  type="button"
+                  className="primary small"
+                  disabled={busy}
+                  onClick={() => onVideo(chosen)}
+                >
+                  Make video
+                </button>
+              )}
+            </>
+          )}
         </div>
+        {note !== null && chosen.length > 0 && (
+          <div className="change-note">
+            <textarea
+              autoFocus
+              rows={2}
+              value={note}
+              maxLength={2000}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="What should change in these images?"
+              aria-label="What should change"
+            />
+            <button
+              type="button"
+              className="primary small"
+              disabled={busy || !note.trim() || !changeable.length}
+              onClick={() => void askChange()}
+            >
+              Generate {changeable.length} again (paid)
+            </button>
+          </div>
+        )}
       </div>
       {canAssignSkill && (
         <div className="selection-bar skill-assign">
           <span>
-            <strong>{picked.size}</strong> of {sources.length} photos selected · choose which skill
+            <strong>{picked.size}</strong> of {sources.length} photos selected · choose which look
             each photo uses before you generate
           </span>
           <div className="selection-actions">
@@ -298,7 +407,7 @@ export default function ResultsTab({
             </button>
             <Picker
               value={assignTo}
-              label="Skill for the selected photos"
+              label="Look for the selected photos"
               disabled={assigning}
               items={skillChoices}
               render={skillTitle}
@@ -310,7 +419,7 @@ export default function ResultsTab({
               disabled={assigning || picked.size === 0}
               onClick={() => void assignPicked()}
             >
-              Use this skill
+              Use this look
             </button>
           </div>
         </div>
@@ -321,6 +430,7 @@ export default function ResultsTab({
             ["all", "All", tasks.length],
             ["review", "Needs review", counts.review],
             ["ready", "Ready", counts.ready],
+            ["approved", "Approved", counts.approved],
             ["failed", "Failed", counts.failed],
             ["active", running ? "Generating" : "Waiting", counts.active],
           ] as const
@@ -497,9 +607,9 @@ export default function ResultsTab({
                     <Checkbox
                       checked={selection.has(t.id)}
                       onCheckedChange={(v) => onSelect(t.id, v === true)}
-                      aria-label={`Export ${s?.name} card ${t.card}`}
+                      aria-label={`Select ${s?.name} card ${t.card}`}
                     />
-                    Select for ZIP
+                    Select
                   </label>
                 )}
               </div>

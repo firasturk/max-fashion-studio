@@ -115,9 +115,9 @@ export default function PinterestDialog({
       });
       if (r.warning)
         toast.message(
-          `Skill created with ${r.photos} pictures, but its text is not written yet: ${r.warning}`,
+          `Look created with ${r.photos} pictures, but its text is not written yet: ${r.warning}`,
         );
-      else toast.success(`Skill “${title.trim()}” created from ${r.photos} pictures`);
+      else toast.success(`Look “${title.trim()}” created from ${r.photos} pictures`);
       onCreated?.(r.skills, r.id);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not use those pictures.");
@@ -135,7 +135,7 @@ export default function PinterestDialog({
     });
 
   const count = `${picked.size} picture${picked.size === 1 ? "" : "s"}`;
-  const heading = skill ? `Add from Pinterest · ${skill.title}` : "New skill from Pinterest";
+  const heading = skill ? `Add from Pinterest · ${skill.title}` : "New look from Pinterest";
   return (
     <div className="nx-scrim" onClick={(e) => e.target === e.currentTarget && !busy && onClose()}>
       <section className="nx-sheet nx-pins" role="dialog" aria-modal="true" aria-label={heading}>
@@ -214,7 +214,7 @@ export default function PinterestDialog({
                       maxLength={60}
                       placeholder="e.g. Ramadan evening"
                       onChange={(e) => setTitle(e.target.value)}
-                      aria-label="Skill name"
+                      aria-label="Look name"
                     />
                   </label>
                   <label>
@@ -239,14 +239,14 @@ export default function PinterestDialog({
                   {busy === "make"
                     ? skill
                       ? "Adding the pictures…"
-                      : "Reading the pictures and writing the skill…"
+                      : "Reading the pictures and writing the look…"
                     : skill
                       ? `Add ${count}`
-                      : `Create the skill from ${count}`}
+                      : `Create the look from ${count}`}
                 </button>
                 {busy === "make" && <span className="nx-muted">This takes up to a minute.</span>}
                 {!skill && !busy && picked.size > 0 && title.trim().length < 2 && (
-                  <span className="nx-muted">Give the skill a name first.</span>
+                  <span className="nx-muted">Give the look a name first.</span>
                 )}
               </div>
             </>

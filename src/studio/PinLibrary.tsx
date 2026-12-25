@@ -155,9 +155,9 @@ export default function PinLibrary({
       });
       if (r.warning)
         toast.message(
-          `Skill created with ${r.photos} pictures, but its text is not written yet: ${r.warning}`,
+          `Look created with ${r.photos} pictures, but its text is not written yet: ${r.warning}`,
         );
-      else toast.success(`Skill “${title.trim()}” created from ${r.photos} pictures`);
+      else toast.success(`Look “${title.trim()}” created from ${r.photos} pictures`);
       drop(ids);
       setTitle("");
       setCaption("");
@@ -316,7 +316,7 @@ export default function PinLibrary({
             <b>{chosen.length}</b> selected
           </span>
           <button className="nx-btn nx-primary" onClick={() => setSheet("new")}>
-            New skill
+            New look
           </button>
           <button
             className="nx-btn"
@@ -325,7 +325,7 @@ export default function PinLibrary({
               setSheet("add");
             }}
           >
-            Add to a skill
+            Add to a look
           </button>
           <button className="nx-btn" disabled={busy === "hide"} onClick={() => void hide()}>
             Hide
@@ -344,9 +344,9 @@ export default function PinLibrary({
             <header>
               <h2>
                 {sheet === "new"
-                  ? "New skill"
+                  ? "New look"
                   : sheet === "add"
-                    ? "Add to a skill"
+                    ? "Add to a look"
                     : "Boards to watch"}
               </h2>
               {sheet !== "sources" && <span className="nx-chip">{chosen.length} pictures</span>}
@@ -385,7 +385,7 @@ export default function PinLibrary({
                     />
                   </label>
                   <p>
-                    The pictures go into the skill's reference library and its direction is written
+                    The pictures go into the look's reference library and its direction is written
                     from them. This takes up to a minute.
                   </p>
                   <div className="nx-row">
@@ -395,7 +395,7 @@ export default function PinLibrary({
                       onClick={() => void create()}
                     >
                       {busy === "new"
-                        ? "Building the skill…"
+                        ? "Building the look…"
                         : `Create from ${chosen.length} pictures`}
                     </button>
                   </div>
@@ -404,7 +404,7 @@ export default function PinLibrary({
               {sheet === "add" && (
                 <>
                   <label className="nx-opt-wide">
-                    <span>Skill</span>
+                    <span>Look</span>
                     <select value={target} onChange={(e) => setTarget(e.target.value)}>
                       {skills.map((s) => (
                         <option key={s.id} value={s.id}>

@@ -95,13 +95,13 @@ const ModelsPage = lazyScreen(() => import("./ModelsPage"));
 const SecurityPage = lazyScreen(() => import("./SecurityPage"));
 const VideoPage = lazyScreen(() => import("./VideoPage"));
 const AskPalette = lazyScreen(() => import("./AskPalette"));
-const InboxPage = lazyScreen(() => import("./InboxPage"));
-const ReviewPage = lazyScreen(() => import("./ReviewPage"));
+import DriveStrip from "./DriveStrip";
+const VideoDialog = lazyScreen(() => import("./VideoDialog"));
 import { ACCEPTED_TYPES, MAX_UPLOAD_BYTES } from "./constants";
 import { useBatch } from "./useBatch";
 import ModeCards, { applyModeOverrides } from "./ModeCards";
 import BootScreen from "./BootScreen";
-import { MODES, isFinished } from "./constants";
+import { MODES, isFinished, type ModeInfo } from "./constants";
 import CreativePanel from "./CreativePanel";
 import SourcesTab, { type Pending } from "./SourcesTab";
 import ResultsTab from "./ResultsTab";
@@ -146,7 +146,8 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
   const [selected, setSelected] = useState<Task | null>(null);
   const [batchName, setBatchName] = useState("");
   const [selection, setSelection] = useState<Set<string>>(new Set());
-  const [connection, setConnection] = useState(false);
+  /** Connection settings: closed, open, or open on the Drive tab. */
+  const [connection, setConnection] = useState<boolean | "drive">(false);
   const [theme, toggleTheme] = useTheme();
   const [page, setPage] = useState<
     | "studio"
@@ -159,18 +160,19 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
     | "video"
     | "admin"
     | "chat"
-    | "inbox"
-    | "review"
-  >("inbox");
+  >("studio");
+  /** The approach open on the Skills page. */
+  const [skillOpen, setSkillOpen] = useState<ModeInfo["id"] | null>(null);
   const [drive, setDrive] = useState<{
     connected: boolean;
     lastSync: number;
     error: boolean;
   } | null>(null);
+  /** Counts up when the Drive connection may have changed, so the page reads it again. */
+  const [driveChanged, setDriveChanged] = useState(0);
   const [inboxCount, setInboxCount] = useState(0);
   const [ask, setAsk] = useState(false);
   const [askSeed, setAskSeed] = useState("");
-  const [reviewStart, setReviewStart] = useState<"all" | "review" | "approved">("all");
   // "/" opens Ask the studio from anywhere, unless the person is typing.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -197,28 +199,24 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
     if (!outcome && !drive) return;
     window.history.replaceState(null, "", window.location.pathname);
     if (drive) {
-      setPage("inbox");
-      if (drive === "connected")
-        toast.success("Signed in to Google Drive. Now paste the folder link.");
-      else toast.error("The Google sign-in did not complete. Try again from the Inbox.");
+      setConnection("drive");
+      if (drive === "connected") toast.success("Signed in to Google Drive.");
+      else toast.error("The Google sign-in did not complete. Try again.");
       return;
     }
     setPage("video");
     if (outcome === "connected") toast.success("Higgsfield connected. Clips can be rendered now.");
     else toast.error("The Higgsfield sign-in did not complete. Try again.");
   }, []);
-  const [reviewCount, setReviewCount] = useState(0);
-  // The numbers on the rail: images waiting for a decision and folders waiting in the inbox.
+  // The rail: folders waiting in Drive, and how the connections are doing.
   useEffect(() => {
     const load = () =>
       get<{
-        review: number;
         inbox: number;
         drive?: { connected: boolean; lastSync: number; error: boolean };
         video?: { connected: boolean; open: number };
       }>("/api/studio/counts")
         .then((c) => {
-          setReviewCount(c.review);
           setInboxCount(c.inbox);
           setDrive(c.drive ?? null);
           setVideo(c.video ?? { connected: false, open: 0 });
@@ -227,7 +225,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
     load();
     const t = window.setInterval(load, 60_000);
     return () => window.clearInterval(t);
-  }, []);
+  }, [driveChanged]);
   const onVideoCount = useCallback(
     (open: number, connected: boolean) => setVideo({ open, connected }),
     [],
@@ -249,8 +247,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
   const [zaidDirection, setZaidDirection] = useState("");
   const [moodBoard, setMoodBoard] = useState<MoodBoardInfo | null>(null);
   const [modeOverrides, setModeOverrides] = useState<Record<string, ModeOverride>>({});
-  // Boot screen: wait for the first state load (or a timeout). The landing page is the Inbox,
-  // so nothing heavier has to be ready first.
+  // Boot screen: wait for the first state load (or a timeout).
   const [stateReady, setStateReady] = useState(false);
   const [bootTimedOut, setBootTimedOut] = useState(false);
   const booted = bootTimedOut || stateReady;
@@ -265,7 +262,11 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
   const [savingDraft, setSavingDraft] = useState(false);
   const { batch, sources, tasks, active, open, close, action, remove } = useBatch();
   /** A batch being put together from files on this computer, before it is saved. */
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(true);
+  /** Opens the folder picker of the upload box from the strip on top. */
+  const folderPicker = useRef<(() => void) | null>(null);
+  /** Finished images about to be turned into clips. */
+  const [clips, setClips] = useState<Task[] | null>(null);
 
   const loadState = useCallback(async () => {
     try {
@@ -549,6 +550,14 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
   /** Photos from this computer instead of from Drive: an empty workbench to drop them into. */
   function startOwn() {
     if (uploading) return;
+    if (
+      batch &&
+      pending.length > 0 &&
+      !window.confirm(
+        `${pending.length} photos of "${batch.name}" are not uploaded yet. Leave them out and start a new batch?`,
+      )
+    )
+      return;
     close();
     for (const p of pending) URL.revokeObjectURL(p.url);
     setPending([]);
@@ -562,6 +571,36 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
     setTab("sources");
     setCreating(true);
     setPage("studio");
+  }
+
+  /** The main page: goes back to the batch being put together, or starts an empty one. */
+  function newBatch() {
+    if (uploading || (!batch && creating)) setPage("studio");
+    else startOwn();
+  }
+
+  /** Changes the approach of the batch being put together. */
+  function chooseMode(mode: ModeInfo["id"]) {
+    setConfig((c) => ({
+      ...c,
+      mode,
+      input: usesFlatLays(mode) ? "flatlay" : mode === "1" || mode === "6" ? c.input : "model",
+      ratio: usesFlatLays(mode) ? "1:1" : c.ratio,
+      // Zaid creative direction opens on Zaid's own mood board; the campaigns never use it.
+      skill: mode === "7" ? "zaid" : c.skill === "zaid" ? "editorial" : c.skill,
+      // The skill prompt builder writes its own scene text; the default prompt would only confuse it.
+      prompt: isSkillCampaign(mode)
+        ? isSkillCampaign(c.mode)
+          ? c.prompt
+          : ""
+        : mode === "7"
+          ? zaidDirection
+          : mode === "9" || usesFlatLays(mode)
+            ? ""
+            : usesBuilder(c.mode) || !c.prompt
+              ? DEFAULT_PROMPT
+              : c.prompt,
+    }));
   }
 
   /** AI Baby: products with their own boy or girl choice, by outfit key; the others follow the batch. */
@@ -750,6 +789,16 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
     await action("revise-all", { ids: ids.length ? ids : undefined, edit });
     setSelection(new Set());
     return ids.length || tasks.filter((t) => !!t.output).length;
+  }
+
+  async function approveTasks(ids: string[]) {
+    if (!batch) return;
+    const id = batch.id;
+    try {
+      for (const task of ids) await post("/api/studio/approve", { batch: id, id: task });
+    } finally {
+      await open(id);
+    }
   }
 
   /** Settings changes, recorded once per field per moment (typing is not spelled out). */
@@ -990,6 +1039,8 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
         ? `Resume ${queued.length}`
         : `Generate ${queued.length || ""}`.trim()) + costTag;
 
+  /** The approaches the team uses: renamed as they like, without the hidden ones. */
+  const approaches = applyModeOverrides(modeOverrides).filter((m) => !modeOverrides[m.id]?.hidden);
   const runningCount = batches.filter((b) => !isFinished(b)).length;
   const connected =
     engine.configured ||
@@ -1008,31 +1059,56 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
             <span>Image studio</span>
           </div>
         </a>
+        <h6>Start</h6>
+        <nav className="rail-nav" aria-label="Start">
+          <button
+            className={page === "studio" && !batch ? "active" : ""}
+            onClick={newBatch}
+            title={inboxCount > 0 ? `${inboxCount} folders waiting in Drive` : undefined}
+          >
+            <i>+</i>New batch{inboxCount > 0 && <em className="hot">{inboxCount}</em>}
+          </button>
+        </nav>
         <h6>Production line</h6>
         <nav className="rail-nav" aria-label="Production line">
-          <button className={page === "inbox" ? "active" : ""} onClick={() => setPage("inbox")}>
-            <i>1</i>Inbox<em className={inboxCount > 0 ? "hot" : ""}>{inboxCount}</em>
-          </button>
           <button className={page === "running" ? "active" : ""} onClick={() => setPage("running")}>
-            <i>2</i>Running<em>{runningCount}</em>
-          </button>
-          <button className={page === "review" ? "active" : ""} onClick={() => setPage("review")}>
-            <i>3</i>Review<em className={reviewCount > 0 ? "hot" : ""}>{reviewCount}</em>
+            <i>1</i>Running<em>{runningCount}</em>
           </button>
           <button className={page === "video" ? "active" : ""} onClick={() => setPage("video")}>
-            <i>4</i>Video<em>{video.open}</em>
+            <i>2</i>Video<em>{video.open}</em>
           </button>
           <button
             className={page === "delivered" ? "active" : ""}
             onClick={() => setPage("delivered")}
           >
-            <i>5</i>Delivered<em>{batches.length - runningCount}</em>
+            <i>3</i>Delivered<em>{batches.length - runningCount}</em>
           </button>
         </nav>
+        {batch && (
+          <>
+            <h6>Open batch</h6>
+            <nav className="rail-nav" aria-label="Open batch">
+              <button
+                className={page === "studio" ? "active" : ""}
+                onClick={() => setPage("studio")}
+                title={batch.name}
+              >
+                <i>B</i>
+                <span className="rail-clip">{batch.name}</span>
+              </button>
+            </nav>
+          </>
+        )}
         <h6>Library</h6>
         <nav className="rail-nav" aria-label="Library">
-          <button className={page === "skills" ? "active" : ""} onClick={() => setPage("skills")}>
-            <i>S</i>Skills<em>{skills.length}</em>
+          <button
+            className={page === "skills" ? "active" : ""}
+            onClick={() => {
+              setSkillOpen(null);
+              setPage("skills");
+            }}
+          >
+            <i>S</i>Skills<em>{approaches.length}</em>
           </button>
           <button className={page === "models" ? "active" : ""} onClick={() => setPage("models")}>
             <i>M</i>Models
@@ -1041,27 +1117,12 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
             <i>T</i>Tracker
           </button>
         </nav>
-        {(batch || creating) && (
-          <>
-            <h6>{batch ? "Open batch" : "New batch"}</h6>
-            <nav className="rail-nav" aria-label={batch ? "Open batch" : "New batch"}>
-              <button
-                className={page === "studio" ? "active" : ""}
-                onClick={() => setPage("studio")}
-                title={batch?.name ?? "Your own files"}
-              >
-                <i>B</i>
-                <span className="rail-clip">{batch?.name ?? "Your own files"}</span>
-              </button>
-            </nav>
-          </>
-        )}
         <div className="rail-grow" />
         <button className="rail-ask" onClick={() => setAsk(true)}>
           Ask the studio<kbd>/</kbd>
         </button>
         <div className="rail-health" aria-label="Connections">
-          <button onClick={() => setPage("inbox")}>
+          <button onClick={() => setConnection("drive")}>
             <span className={`rail-dot ${drive?.connected && !drive.error ? "on" : ""}`} />
             <b>Google Drive</b>
             <span>
@@ -1085,6 +1146,9 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
             <span className={`rail-dot ${video.connected ? "on" : ""}`} />
             <b>Video · Kling</b>
             <span>{video.connected ? "connected" : "not connected"}</span>
+          </button>
+          <button className="rail-settings" onClick={() => setConnection(true)}>
+            Connection settings
           </button>
         </div>
         <div className="rail-user">
@@ -1131,13 +1195,11 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
             onAction={(a) => {
               setAsk(false);
               if (a === "drive") {
-                void post("/api/studio/drive/sync").catch(() => {});
-                setPage("inbox");
-              } else if (a === "running") setPage("running");
-              else {
-                setReviewStart(a === "needs" ? "review" : a === "clips" ? "approved" : "all");
-                setPage("review");
-              }
+                void post("/api/studio/drive/sync")
+                  .catch(() => {})
+                  .finally(() => setDriveChanged((n) => n + 1));
+                newBatch();
+              } else setPage(a === "running" ? "running" : "delivered");
             }}
           />
         </Suspense>
@@ -1172,33 +1234,12 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
               <AdminView me={user.id} />
             </Suspense>
           </>
-        ) : page === "review" ? (
-          <Suspense fallback={null}>
-            <ReviewPage
-              skills={skills}
-              key={reviewStart}
-              start={reviewStart}
-              onCount={setReviewCount}
-              onOpenBatch={(id) => void openBatch(id)}
-              onVideo={() => setPage("video")}
-            />
-          </Suspense>
         ) : page === "video" ? (
           <Suspense fallback={null}>
             <VideoPage
               admin={user.role === "admin"}
               onCount={onVideoCount}
-              onPick={() => setPage("review")}
-            />
-          </Suspense>
-        ) : page === "inbox" ? (
-          <Suspense fallback={null}>
-            <InboxPage
-              skills={skills}
-              admin={user.role === "admin"}
-              onCount={setInboxCount}
-              onOpenBatch={(id) => void openBatch(id)}
-              onUpload={startOwn}
+              onPick={() => setPage("delivered")}
             />
           </Suspense>
         ) : page === "running" || page === "delivered" ? (
@@ -1211,9 +1252,8 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
               busyId={openingId}
               onOpen={(id) => void openBatch(id)}
               onDelete={(b) => void deleteBatchById(b)}
-              onReview={() => setPage("review")}
               onRefresh={loadState}
-              onNew={startOwn}
+              onNew={newBatch}
             />
           </Suspense>
         ) : page === "tracker" ? (
@@ -1231,21 +1271,42 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
         ) : page === "skills" ? (
           <Suspense fallback={null}>
             <SkillsPage
+              modes={approaches}
+              open={skillOpen}
+              onOpen={setSkillOpen}
+              onStart={(id) => {
+                if (uploading) return void toast.info("Wait until the photos are uploaded.");
+                if (batch || !creating) startOwn();
+                else setPage("studio");
+                chooseMode(id);
+              }}
               skills={skills}
+              moodBoard={moodBoard}
               admin={user.role === "admin"}
               onSaved={(list) => setSkills(list)}
             />
           </Suspense>
         ) : (
           <>
+            {!batch && (
+              <DriveStrip
+                key={driveChanged}
+                skills={skills}
+                admin={user.role === "admin"}
+                onCount={setInboxCount}
+                onOpenBatch={(id) => void openBatch(id)}
+                onConnect={() => setConnection("drive")}
+                onUpload={() => folderPicker.current?.()}
+              />
+            )}
             <div className="page-heading">
               <div>
-                <div className="eyebrow">{batch ? "BATCH" : "NEW BATCH"}</div>
-                <h1>{batch?.name ?? "Your own files"}</h1>
+                {batch && <div className="eyebrow">BATCH</div>}
+                <h1>{batch?.name ?? "New batch"}</h1>
                 <p>
                   {batch
                     ? `${sources.length} original${sources.length === 1 ? "" : "s"} · ${tasks.length} image${tasks.length === 1 ? "" : "s"}`
-                    : "Choose the approach and the skill, then add photos or whole folders from this computer under Originals."}
+                    : "Choose your production approach, then add photos or whole folders."}
                 </p>
               </div>
             </div>
@@ -1263,32 +1324,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
                   return firstVisible ? { ...c, mode: firstVisible.id } : c;
                 });
               }}
-              onChange={(mode) =>
-                setConfig((c) => ({
-                  ...c,
-                  mode,
-                  input: usesFlatLays(mode)
-                    ? "flatlay"
-                    : mode === "1" || mode === "6"
-                      ? c.input
-                      : "model",
-                  ratio: usesFlatLays(mode) ? "1:1" : c.ratio,
-                  // Zaid creative direction opens on Zaid's own mood board; the campaigns never use it.
-                  skill: mode === "7" ? "zaid" : c.skill === "zaid" ? "editorial" : c.skill,
-                  // The skill prompt builder writes its own scene text; the default prompt would only confuse it.
-                  prompt: isSkillCampaign(mode)
-                    ? isSkillCampaign(c.mode)
-                      ? c.prompt
-                      : ""
-                    : mode === "7"
-                      ? zaidDirection
-                      : mode === "9" || usesFlatLays(mode)
-                        ? ""
-                        : usesBuilder(c.mode) || !c.prompt
-                          ? DEFAULT_PROMPT
-                          : c.prompt,
-                }))
-              }
+              onChange={chooseMode}
             />
 
             <div className="workbench">
@@ -1407,6 +1443,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
                       batchName={batchName}
                       sourceUrl={(id) => sourceUrl(id)}
                       onFiles={addFiles}
+                      folderPicker={folderPicker}
                       onRemove={(url) => {
                         URL.revokeObjectURL(url);
                         setPending((a) => a.filter((x) => x.url !== url));
@@ -1510,6 +1547,8 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
                       }
                       onAssignSkill={(ids, skill) => action("sources/skill", { ids, skill })}
                       onReviseAll={reviseAll}
+                      onApprove={approveTasks}
+                      onVideo={setClips}
                     />
                   </TabsContent>
                 </Tabs>
@@ -1651,9 +1690,15 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
 
       <Suspense fallback={null}>
         <ConnectionDialog
-          open={connection}
+          open={!!connection}
+          drive={connection === "drive"}
+          driveOn={!!drive?.connected && !drive.error}
+          admin={user.role === "admin"}
           engine={engine}
-          onClose={() => setConnection(false)}
+          onClose={() => {
+            setConnection(false);
+            setDriveChanged((n) => n + 1);
+          }}
           onChanged={async () => {
             await loadState();
             await loadModels();
@@ -1686,9 +1731,52 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
               ? () => void saveLook(selected)
               : undefined
           }
+          onApprove={
+            selected?.output && (selected.status === "ready" || selected.status === "review")
+              ? () =>
+                  void approveTasks([selected.id])
+                    .then(() => goNext?.())
+                    .catch((e) => toast.error((e as Error).message))
+              : undefined
+          }
+          onVideo={
+            selected?.output
+              ? () => {
+                  // One dialog at a time: the image dialog would block the clicks of the other.
+                  setClips([selected]);
+                  setSelected(null);
+                }
+              : undefined
+          }
           onPrev={goPrev}
           onNext={goNext}
         />
+        {clips && batch && (
+          <VideoDialog
+            items={clips.map((t) => {
+              const src = sources.find((x) => x.id === t.source);
+              return {
+                batch: batch.id,
+                id: t.id,
+                name: src?.name ?? "",
+                skill: usesBuilder(viewConfig.mode) ? (src?.skill ?? viewConfig.skill) : null,
+              };
+            })}
+            skillTitle={(id) => skills.find((x) => x.id === id)?.title ?? id ?? ""}
+            onClose={() => setClips(null)}
+            onConnect={() => {
+              setClips(null);
+              setSelected(null);
+              setPage("video");
+            }}
+            onStarted={() => {
+              setClips(null);
+              setSelected(null);
+              setSelection(new Set());
+              setPage("video");
+            }}
+          />
+        )}
       </Suspense>
     </div>
   );

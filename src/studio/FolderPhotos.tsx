@@ -20,7 +20,7 @@ const thumb = (p: Photo, large = false) =>
 
 /**
  * Every photo of one Drive folder, before it is approved. By default the first two views of each
- * product are generated with the folder's skill; here a person can give single photos (or a whole
+ * product are generated with the folder's look; here a person can give single photos (or a whole
  * product) another skill, add a view, or leave one out. Nothing is generated from this screen.
  */
 export default function FolderPhotos({
@@ -113,7 +113,7 @@ export default function FolderPhotos({
       setSaved(JSON.stringify(plan));
       toast.success(
         r.reopened
-          ? `Saved. The folder is back in the Inbox: approving it makes a new batch of ${r.files} photos, and the first batch stays.`
+          ? `Saved. The folder is waiting again: approving it makes a new batch of ${r.files} photos, and the first batch stays.`
           : `Saved: ${r.files} photos will be generated when you approve the folder.`,
       );
       onSaved();
@@ -176,7 +176,7 @@ export default function FolderPhotos({
                 <>
                   <b>{chosen.length} selected</b>
                   <select
-                    aria-label="Skill for the selected photos"
+                    aria-label="Look for the selected photos"
                     value=""
                     onChange={(e) => {
                       if (!e.target.value) return;
@@ -184,9 +184,9 @@ export default function FolderPhotos({
                       setPicked(new Set());
                     }}
                   >
-                    <option value="">Give them a skill…</option>
+                    <option value="">Give them a look…</option>
                     <option value="*">
-                      The folder's skill{folderSkill ? ` (${title(folderSkill)})` : ""}
+                      The folder's look{folderSkill ? ` (${title(folderSkill)})` : ""}
                     </option>
                     {skills.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -229,14 +229,14 @@ export default function FolderPhotos({
                       </span>
                       <span className="nx-right">
                         <select
-                          aria-label={`Skill for ${product || "these photos"}`}
+                          aria-label={`Look for ${product || "these photos"}`}
                           value={own.length === 1 ? own[0] || "*" : ""}
                           onChange={(e) => e.target.value && choose(live, e.target.value)}
                           disabled={!live.length}
                         >
-                          {own.length !== 1 && <option value="">Mixed skills</option>}
+                          {own.length !== 1 && <option value="">Mixed looks</option>}
                           <option value="*">
-                            The folder's skill{folderSkill ? ` (${title(folderSkill)})` : ""}
+                            The folder's look{folderSkill ? ` (${title(folderSkill)})` : ""}
                           </option>
                           {skills.map((s) => (
                             <option key={s.id} value={s.id}>
@@ -307,7 +307,7 @@ export default function FolderPhotos({
               <span className="nx-muted">
                 {Object.keys(plan).length
                   ? `${Object.keys(plan).length} photos have a choice of their own.`
-                  : "Every product: front and back, with the folder's skill."}
+                  : "Every product: front and back, with the folder's look."}
               </span>
               {Object.keys(plan).length > 0 && (
                 <button className="nx-btn nx-quiet" disabled={busy} onClick={() => setPlan({})}>

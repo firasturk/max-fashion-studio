@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Bookmark,
+  Check,
+  Clapperboard,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -116,6 +118,8 @@ export default function ReviewDialog({
   onDownload,
   onDownloadSet,
   onSaveLook,
+  onApprove,
+  onVideo,
   onPrev,
   onNext,
 }: {
@@ -133,6 +137,10 @@ export default function ReviewDialog({
   onDownloadSet?: () => void;
   /** Save this image's skill prompt as a reusable look; absent outside skill campaigns. */
   onSaveLook?: () => void;
+  /** Approve this image; absent when it is approved already or being remade. */
+  onApprove?: () => void;
+  /** Turn this image into a short clip. */
+  onVideo?: () => void;
   onPrev?: () => void;
   onNext?: () => void;
 }) {
@@ -160,6 +168,8 @@ export default function ReviewDialog({
       if (e.key === "ArrowLeft" && onPrev) onPrev();
       else if (e.key === "ArrowRight" && onNext) onNext();
       else if (e.key === "r" || e.key === "R") editRef.current?.focus();
+      else if (e.key.toLowerCase() === "a" && !e.metaKey && !e.ctrlKey && onApprove && !busy)
+        onApprove();
       else if (e.key === "1") setView("compare");
       else if (e.key === "2") setView("result");
       else if (e.key === "3") setView("original");
@@ -168,7 +178,7 @@ export default function ReviewDialog({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [task, onPrev, onNext, busy]);
+  }, [task, onPrev, onNext, onApprove, busy]);
 
   useEffect(() => setEdit(""), [task?.id]);
 
@@ -193,7 +203,7 @@ export default function ReviewDialog({
             )}
           </DialogTitle>
           <DialogDescription>
-            Drag the slider to compare. Keys: ← → next image · R revise · 1/2/3 views.
+            Drag the slider to compare. Keys: ← → next image · A approve · R revise · 1/2/3 views.
           </DialogDescription>
         </DialogHeader>
         <div className="review-layout">
@@ -344,6 +354,18 @@ export default function ReviewDialog({
                   : "A new version of this image is being generated. "}
                 The current result stays until it arrives; with Economy mode this can take a while.
               </p>
+            )}
+            {(onApprove || task?.status === "approved") && (
+              <button className="primary" onClick={onApprove} disabled={!onApprove || busy}>
+                <Check size={17} />
+                {onApprove ? "Approve" : "Approved"}
+              </button>
+            )}
+            {onVideo && (
+              <button className="secondary" onClick={onVideo} disabled={busy}>
+                <Clapperboard size={17} />
+                Make video
+              </button>
             )}
             <label className="field-label" htmlFor="revision">
               Edit this result

@@ -9,6 +9,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { del, get, post } from "@/api";
+import DriveSettings from "./DriveSettings";
 
 export interface EngineInfo {
   model: string;
@@ -26,12 +27,20 @@ export interface EngineInfo {
 
 export default function ConnectionDialog({
   open,
+  drive = false,
+  admin = false,
   engine,
+  driveOn = false,
   onClose,
   onChanged,
 }: {
   open: boolean;
+  /** Opens on the Google Drive tab. */
+  drive?: boolean;
+  admin?: boolean;
   engine: EngineInfo;
+  /** Whether a Drive folder is connected. */
+  driveOn?: boolean;
   onClose: () => void;
   onChanged: () => Promise<void>;
 }) {
@@ -99,7 +108,8 @@ export default function ConnectionDialog({
     }
   }
   const [falKey, setFalKey] = useState("");
-  type Vendor = "higgsfield" | "google" | "vertex" | "openai" | "fal" | "claude" | "developer";
+  type Vendor =
+    "drive" | "higgsfield" | "google" | "vertex" | "openai" | "fal" | "claude" | "developer";
   // Opens on the tab last used in this browser, else on the vendor of the current image model.
   const [vendor, setVendorState] = useState<Vendor>(() => {
     try {
@@ -118,6 +128,9 @@ export default function ConnectionDialog({
     if (/^fal\//.test(m)) return "fal";
     return "higgsfield";
   });
+  useEffect(() => {
+    if (open && drive) setVendorState("drive");
+  }, [open, drive]);
   useEffect(() => {
     if (open && vendor === "developer") void loadDev();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -352,7 +365,7 @@ export default function ConnectionDialog({
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="connection-dialog">
         <DialogHeader>
-          <DialogTitle>Image engine connection</DialogTitle>
+          <DialogTitle>Connection settings</DialogTitle>
           <DialogDescription>
             One key per vendor; each is verified and stored encrypted on the server, never in the
             browser. Add the vendors whose models you want in the picker.
@@ -362,6 +375,7 @@ export default function ConnectionDialog({
         <div className="vendor-tabs" role="tablist">
           {(
             [
+              ["drive", "Google Drive", driveOn],
               ["higgsfield", "Higgsfield", engine.configured],
               ["google", "Google", engine.google !== "none"],
               ["vertex", "Google Cloud", !!engine.vertex],
@@ -384,6 +398,7 @@ export default function ConnectionDialog({
             </button>
           ))}
         </div>
+        {vendor === "drive" && open && <DriveSettings admin={admin} />}
         {vendor === "higgsfield" && (
           <>
             {engine.configured ? (

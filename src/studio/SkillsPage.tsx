@@ -1,241 +1,159 @@
-import { Suspense, lazy, useEffect, useState } from "react";
-import { toast } from "sonner";
-import { get, post } from "@/api";
-import type { ReadySkill } from "./ReadySkills";
-import type { SkillInfo } from "@shared/types";
+import { Suspense, lazy, useState } from "react";
+import { ArrowLeft } from "lucide-react";
+import { BABY_POSE_LABEL, babyLibrary } from "@shared/baby";
+import { BABY_POSES, isBaby, isFootwear, isNoPrompt, usesBuilder } from "@shared/config";
+import { footOutfits, footScenes } from "@shared/footwear";
+import type { MoodBoardInfo, SkillInfo } from "@shared/types";
+import type { ModeInfo } from "./constants";
+import CollectionPicker, { BABY_TEXTS, FOOTWEAR_TEXTS } from "./CollectionPicker";
 
-const SkillDialog = lazy(() => import("./SkillDialog"));
-const PinterestDialog = lazy(() => import("./PinterestDialog"));
+const LooksLibrary = lazy(() => import("./LooksLibrary"));
 const ReferenceLibrary = lazy(() => import("./ReferenceLibrary"));
-const PinLibrary = lazy(() => import("./PinLibrary"));
-const ReadySkills = lazy(() => import("./ReadySkills"));
+const FootwearBackgrounds = lazy(() => import("./FootwearBackgrounds"));
 
-/** The skill library: what each skill shoots and how it poses. One skill drives a whole folder. */
+/** The production approaches. Opening one shows the looks or reference photos it works with. */
 export default function SkillsPage({
+  modes,
+  open,
+  onOpen,
+  onStart,
   skills,
+  moodBoard,
   admin,
   onSaved,
 }: {
+  modes: ModeInfo[];
+  /** The approach being looked at, or null for the overview. */
+  open: ModeInfo["id"] | null;
+  onOpen: (id: ModeInfo["id"] | null) => void;
+  /** Starts a new batch with this approach. */
+  onStart: (id: ModeInfo["id"]) => void;
   skills: SkillInfo[];
+  moodBoard: MoodBoardInfo | null;
   admin: boolean;
   onSaved: (skills: SkillInfo[], id?: string) => void;
 }) {
-  const [editor, setEditor] = useState<{ open: boolean; skill: SkillInfo | null }>({
-    open: false,
-    skill: null,
-  });
-  const [pinterest, setPinterest] = useState(false);
-  const [tab, setTab] = useState<"skills" | "ready" | "library">("skills");
-  const [ready, setReady] = useState<ReadySkill[]>([]);
-  // Skills the studio prepared in the background; looked for again each time the tab is opened.
-  useEffect(() => {
-    get<{ items: ReadySkill[] }>("/api/studio/ready")
-      .then((r) => setReady(r.items))
-      .catch(() => {});
-  }, [tab]);
-  const [waiting, setWaiting] = useState<number | null>(null);
-  /** The skill whose reference photos are open, and whether Pinterest is adding to it. */
-  const [photos, setPhotos] = useState<SkillInfo | null>(null);
-  const [photosKey, setPhotosKey] = useState(0);
-  const [adding, setAdding] = useState(false);
-  const [rebuilding, setRebuilding] = useState(false);
+  const [collection, setCollection] = useState("");
+  const [category, setCategory] = useState("");
+  const mode = modes.find((m) => m.id === open);
 
-  /** After the library changes, an automatic skill gets its text rewritten from the photos. */
-  async function libraryChanged(skill: SkillInfo, count: number) {
-    if (!skill.auto || count === 0) return;
-    setRebuilding(true);
-    try {
-      const r = await post<{ skills: SkillInfo[] }>(`/api/studio/skills/${skill.id}/analyze`, {
-        title: skill.title,
-        save: true,
-      });
-      onSaved(r.skills, skill.id);
-      toast.success("Skill text updated from its reference photos.");
-    } catch (e) {
-      toast.error(`Could not update the skill text: ${(e as Error).message}`);
-    } finally {
-      setRebuilding(false);
-    }
-  }
-  return (
-    <div className="nx nx-enter">
-      <div className="nx-head">
-        <div>
+  if (!mode)
+    return (
+      <div className="nx nx-enter">
+        <div className="nx-head">
           <h1>Skills</h1>
-          <p>
-            A skill is the look of a whole delivery: the scene, the light and the pose. Build one
-            from the Pinterest library, from links you paste, or by hand.
-          </p>
         </div>
-        <div className="nx-right">
-          <button className="nx-btn nx-primary" onClick={() => setPinterest(true)}>
-            New skill from Pinterest
-          </button>
-          <button className="nx-btn" onClick={() => setEditor({ open: true, skill: null })}>
-            New skill
-          </button>
-        </div>
-      </div>
-      <div className="nx-row">
-        <div className="nx-seg" role="group" aria-label="View">
-          <button aria-pressed={tab === "skills"} onClick={() => setTab("skills")}>
-            Skills <span className="nx-mono">{skills.length}</span>
-          </button>
-          <button aria-pressed={tab === "ready"} onClick={() => setTab("ready")}>
-            Ready to approve{" "}
-            <span className={`nx-mono ${ready.length ? "nx-hot" : ""}`}>{ready.length}</span>
-          </button>
-          <button aria-pressed={tab === "library"} onClick={() => setTab("library")}>
-            Pinterest library {waiting !== null && <span className="nx-mono">{waiting}</span>}
-          </button>
-        </div>
-        <span className="nx-muted">
-          {tab === "library"
-            ? "Tick the pictures you like, then make a skill from them or add them to one."
-            : tab === "ready"
-              ? "Complete skills prepared for you from Pinterest. Approve to switch one on."
-              : ""}
-        </span>
-      </div>
-      {tab === "ready" ? (
-        <Suspense fallback={null}>
-          <ReadySkills
-            items={ready}
-            onChanged={setReady}
-            onApproved={(list, id) => onSaved(list, id)}
-          />
-        </Suspense>
-      ) : tab === "library" ? (
-        <Suspense fallback={null}>
-          <PinLibrary
-            admin={admin}
-            skills={skills}
-            onCount={setWaiting}
-            onCreated={(list, id) => {
-              onSaved(list, id);
-              setTab("skills");
-            }}
-            onAddedTo={libraryChanged}
-          />
-        </Suspense>
-      ) : skills.length ? (
-        <div className="nx-skills nx-stagger">
-          {skills.map((s) => (
-            <article className="nx-skill" key={s.id}>
-              {s.thumb ? (
-                <img src={`/api/studio/references/${s.thumb}/file`} alt="" loading="lazy" />
-              ) : (
-                <span className="nx-skill-ph" aria-hidden="true">
-                  {s.title.slice(0, 1)}
-                </span>
-              )}
-              <div className="nx-skill-body">
-                <div className="nx-row">
-                  <h3>{s.title}</h3>
-                  <span className="nx-chip nx-end">{s.builtIn ? "Built in" : "Team"}</span>
-                </div>
-                {s.caption && (
-                  <p>
-                    <b>Scene</b>
-                    {s.caption}
-                  </p>
-                )}
-                {s.description && (
-                  <p className="nx-clamp">
-                    <b>Look</b>
-                    {s.description}
-                  </p>
-                )}
-                <div className="nx-row nx-foot">
-                  <button className="nx-btn nx-sm" onClick={() => setPhotos(s)}>
-                    Photos
-                  </button>
-                  <button
-                    className="nx-btn nx-sm"
-                    onClick={() => setEditor({ open: true, skill: s })}
-                  >
-                    Edit
-                  </button>
-                  {s.favourite && <span className="nx-chip nx-ok">Starred</span>}
-                </div>
+        <div className="modes modes-large">
+          {modes.map((m) => (
+            <button key={m.id} type="button" className="mode-card" onClick={() => onOpen(m.id)}>
+              <div className="mode-top">
+                <m.icon size={23} />
               </div>
-            </article>
+              <strong>{m.title}</strong>
+              <span>{m.caption}</span>
+              <img
+                className="mode-thumb"
+                src={`/modes/${m.id}.jpg`}
+                alt=""
+                loading="lazy"
+                onError={(e) => {
+                  e.currentTarget.style.display = "none";
+                }}
+              />
+              <div className="mode-number">{m.id.padStart(2, "0")}</div>
+            </button>
           ))}
         </div>
-      ) : (
-        <div className="nx-empty">
-          <b>No skills yet</b>
-          Create the first one to describe a look the studio should shoot.
+      </div>
+    );
+
+  const looks = usesBuilder(mode.id);
+  const photos = isBaby(mode.id) || isFootwear(mode.id) || isNoPrompt(mode.id);
+  return (
+    <div className="nx nx-enter" key={mode.id}>
+      <div className="nx-head">
+        <div>
+          <button className="nx-btn nx-sm nx-back" onClick={() => onOpen(null)}>
+            <ArrowLeft size={14} /> All skills
+          </button>
+          <h1>{mode.title}</h1>
+          <p>{mode.caption}</p>
         </div>
-      )}
-      {photos && !adding && (
-        <div className="nx-scrim" onClick={(e) => e.target === e.currentTarget && setPhotos(null)}>
-          <section
-            className="nx-sheet nx-pins"
-            role="dialog"
-            aria-modal="true"
-            aria-label={`Reference photos of ${photos.title}`}
-          >
-            <header>
-              <h2>{photos.title}</h2>
-              <span className="nx-chip">
-                {photos.auto ? "Text follows the photos" : "Text written by hand"}
-              </span>
-              {rebuilding && <span className="nx-chip nx-warn">Rewriting the skill…</span>}
-              <span className="nx-right">
-                <button className="nx-btn nx-sm" onClick={() => setAdding(true)}>
-                  Add from Pinterest
-                </button>
-                <button className="nx-btn nx-sm nx-quiet" onClick={() => setPhotos(null)}>
-                  Close
-                </button>
-              </span>
-            </header>
-            <div className="nx-body nx-library">
-              <Suspense fallback={null}>
-                <ReferenceLibrary
-                  key={`${photos.id}:${photosKey}`}
-                  skill={photos.id}
-                  title="Reference photos"
-                  onChanged={(count) => libraryChanged(photos, count)}
-                />
-              </Suspense>
-            </div>
-          </section>
+        <div className="nx-right">
+          <button className="nx-btn nx-primary" onClick={() => onStart(mode.id)}>
+            Start a batch with this skill
+          </button>
         </div>
-      )}
-      {photos && adding && (
-        <Suspense fallback={null}>
-          <PinterestDialog
-            skill={photos}
-            onClose={() => setAdding(false)}
-            onAdded={async (count) => {
-              setAdding(false);
-              setPhotosKey((k) => k + 1);
-              await libraryChanged(photos, count);
-            }}
-          />
-        </Suspense>
-      )}
-      {pinterest && (
-        <Suspense fallback={null}>
-          <PinterestDialog
-            onClose={() => setPinterest(false)}
-            onCreated={(list, id) => {
-              setPinterest(false);
-              onSaved(list, id);
-            }}
-          />
-        </Suspense>
-      )}
+      </div>
       <Suspense fallback={null}>
-        <SkillDialog
-          open={editor.open}
-          skill={editor.skill}
-          onClose={() => setEditor((e) => ({ ...e, open: false }))}
-          onSaved={onSaved}
-        />
+        {mode.id === "7" && !moodBoard?.hidden && (
+          <section className="nx-photos">
+            <ReferenceLibrary skill="zaid" title={moodBoard?.title ?? "Mood board"} />
+          </section>
+        )}
+        {looks && <LooksLibrary skills={skills} admin={admin} onSaved={onSaved} />}
+        {isNoPrompt(mode.id) && (
+          <>
+            <section className="nx-photos">
+              <ReferenceLibrary skill="np-bg" title="Backgrounds" />
+            </section>
+            <section className="nx-photos">
+              <ReferenceLibrary skill="np-pose" title="Poses" />
+            </section>
+          </>
+        )}
+        {isBaby(mode.id) && (
+          <>
+            <section className="nx-photos nx-narrow">
+              <CollectionPicker
+                texts={BABY_TEXTS}
+                value={collection}
+                locked={false}
+                onChange={setCollection}
+              />
+            </section>
+            {BABY_POSES.map((p) => (
+              <section className="nx-photos" key={babyLibrary(p, collection)}>
+                <ReferenceLibrary
+                  skill={babyLibrary(p, collection)}
+                  title={`${BABY_POSE_LABEL[p]} baby`}
+                  genders={[]}
+                />
+              </section>
+            ))}
+          </>
+        )}
+        {isFootwear(mode.id) && (
+          <>
+            <section className="nx-photos nx-narrow">
+              <CollectionPicker
+                texts={FOOTWEAR_TEXTS}
+                value={category}
+                locked={false}
+                onChange={setCategory}
+              />
+            </section>
+            {category && (
+              <div key={category} className="nx-photo-list">
+                <section className="nx-photos">
+                  <ReferenceLibrary skill={footOutfits(category)} title="Outfits" />
+                </section>
+                <section className="nx-photos">
+                  <ReferenceLibrary skill={footScenes(category)} title="Model scenes" />
+                </section>
+                <section className="nx-photos">
+                  <FootwearBackgrounds category={category} />
+                </section>
+              </div>
+            )}
+          </>
+        )}
       </Suspense>
+      {!looks && !photos && (
+        <div className="nx-empty">
+          This skill has no reference photos. Its settings are chosen when you start a batch.
+        </div>
+      )}
     </div>
   );
 }

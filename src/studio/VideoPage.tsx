@@ -83,7 +83,7 @@ export default function VideoPage({
           )}
           {state?.connected && (
             <button className="nx-btn nx-primary" onClick={onPick}>
-              Pick images in Review
+              Open a batch
             </button>
           )}
           {state?.connected && admin && (
@@ -115,7 +115,7 @@ export default function VideoPage({
       ) : !clips.length ? (
         <div className="nx-empty">
           <b>No clips yet</b>
-          Select images in Review and choose Make video. A 5 second clip costs 7.5 credits.
+          Open a batch, select images and choose Make video. A 5 second clip costs 7.5 credits.
         </div>
       ) : (
         <div className="nx-clips nx-stagger">

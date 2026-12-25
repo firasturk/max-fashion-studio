@@ -102,7 +102,7 @@ export default function SkillDialog({
         auto: creating ? true : builtFromPhotos ? true : textTouched ? false : form.auto,
       });
       onSaved(r.skills, r.id);
-      toast.success(skill ? "Skill saved." : "Skill created.");
+      toast.success(skill ? "Look saved." : "Look created.");
       onClose();
     } catch (e) {
       toast.error((e as Error).message);
@@ -114,14 +114,14 @@ export default function SkillDialog({
   async function remove() {
     if (!skill) return;
     const msg = skill.builtIn
-      ? `Hide the built-in skill "${skill.title}"? You can restore it later.`
-      : `Delete the skill "${skill.title}"? Its reference photos stay in the library.`;
+      ? `Hide the built-in look "${skill.title}"? You can restore it later.`
+      : `Delete the look "${skill.title}"? Its reference photos stay in the library.`;
     if (!window.confirm(msg)) return;
     setBusy(true);
     try {
       const r = await del<{ skills: SkillInfo[] }>(`/api/studio/skills/${skill.id}`);
       onSaved(r.skills);
-      toast.success(skill.builtIn ? "Skill hidden." : "Skill deleted.");
+      toast.success(skill.builtIn ? "Look hidden." : "Look deleted.");
       onClose();
     } catch (e) {
       toast.error((e as Error).message);
@@ -175,7 +175,7 @@ export default function SkillDialog({
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="connection-dialog skill-dialog">
         <DialogHeader>
-          <DialogTitle>{skill ? `Edit skill · ${skill.title}` : "New skill"}</DialogTitle>
+          <DialogTitle>{skill ? `Edit look · ${skill.title}` : "New look"}</DialogTitle>
         </DialogHeader>
         {creating ? (
           <>
@@ -201,7 +201,7 @@ export default function SkillDialog({
               placeholder="e.g. Lanterns, courtyards, dusk"
             />
             <p className="prompt-tip">
-              That is all. After saving, add reference photos to the skill's library: its direction
+              That is all. After saving, add reference photos to the look's library: its direction
               and scene library are written from them automatically and refreshed whenever you add
               or remove photos. Every image borrows background, pose, light and camera angle from
               one photo; the original outfit, footwear and accessories never change.
@@ -263,7 +263,7 @@ export default function SkillDialog({
               <>
                 <p className="prompt-tip">
                   {form.auto && !textTouched
-                    ? "Text is automatic: written from the reference photos and refreshed when they change. Editing the text below switches this skill to manual."
+                    ? "Text is automatic: written from the reference photos and refreshed when they change. Editing the text below switches this look to manual."
                     : 'Text is manual: it stays as written here. Use "Build from reference photos" to rewrite it from the library and go back to automatic.'}
                 </p>
                 <div className="field-row">
@@ -317,7 +317,7 @@ export default function SkillDialog({
                   </>
                 )}
                 <p className="prompt-tip">
-                  Shared rules apply to every skill automatically: the original outfit, footwear and
+                  Shared rules apply to every look automatically: the original outfit, footwear and
                   accessories stay identical; references give only setting, pose, light and camera
                   angle; nothing is copied from a reference's hats, bags or props; one reference is
                   picked at random per image; the upload's framing is kept; catalogue-safe wording.

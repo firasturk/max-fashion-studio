@@ -126,7 +126,7 @@ export default function TrackerPage() {
         <div className="nx-empty">
           <b>No tracker yet</b>
           The studio looks for a sheet named Tracker next to the Drive folders it reads. Connect the
-          Drive folder in the Inbox first.
+          Drive folder in Connection settings first.
         </div>
       ) : (
         <>

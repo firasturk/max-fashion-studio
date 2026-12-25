@@ -38,10 +38,10 @@ export default function ReadySkills({
       });
       onChanged(items.filter((i) => i.id !== s.id));
       setOpen(null);
-      toast.success(`“${s.title}” is now one of your skills`);
+      toast.success(`“${s.title}” is now one of your looks`);
       onApproved(r.skills, r.id);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not switch the skill on.");
+      toast.error(e instanceof Error ? e.message : "Could not switch the look on.");
     } finally {
       setBusy(null);
     }

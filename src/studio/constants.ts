@@ -59,10 +59,10 @@ export const MODES: ModeInfo[] = [
 export const EDITORIAL_MODE: ModeInfo = {
   id: "5",
   title: "Skill campaign",
-  caption: "Pick a skill · fresh scene each image",
+  caption: "Pick a look · fresh scene each image",
   icon: Wand2,
   detail:
-    "From your real model photo: a vision model runs the chosen skill (editorial, street style, resort, Ramadan & Eid, modest, kids and more) on each image, writes a detailed prompt (exact outfit, preserved face when visible, new scene, real pose) and generates it. Every image gets a different scene and pose.",
+    "From your real model photo: a vision model runs the chosen look (editorial, street style, resort, Ramadan & Eid, modest, kids and more) on each image, writes a detailed prompt (exact outfit, preserved face when visible, new scene, real pose) and generates it. Every image gets a different scene and pose.",
 };
 MODES.push(EDITORIAL_MODE);
 
@@ -89,10 +89,10 @@ MODES.push(ZAID_MODE);
 export const NEW_MODEL_MODE: ModeInfo = {
   id: "8",
   title: "Skill campaign · new model",
-  caption: "Same skills · AI-generated model",
+  caption: "Same looks · AI-generated model",
   icon: UserRoundPen,
   detail:
-    "Identical to Skill campaign (same skills, reference libraries and extra requests), except the person is replaced: only the outfit, footwear, accessories and bags come from your photo. The face, hair and body are an entirely new AI-generated model.",
+    "Identical to Skill campaign (same looks, reference libraries and extra requests), except the person is replaced: only the outfit, footwear, accessories and bags come from your photo. The face, hair and body are an entirely new AI-generated model.",
 };
 MODES.push(NEW_MODEL_MODE);
 
@@ -131,7 +131,7 @@ export const STATUS_LABEL: Record<string, string> = {
   processing: "Generating",
   ready: "Ready",
   review: "Review needed",
-  approved: "Ready",
+  approved: "Approved",
   failed: "Retry needed",
 };
 

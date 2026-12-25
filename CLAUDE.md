@@ -53,7 +53,7 @@ applies new migrations, deploys, and confirms the studio answers. If a check fai
 First find out which kind it is:
 
 - **A new look** (background, pose, light) for a photo of a model wearing the outfit: no code. In the
-  studio: Skills, New skill, a name, then reference photos.
+  studio: Skills, Creative direction, New look, a name, then reference photos.
 - **A different workflow** (for example baby flat lay to baby model, or footwear): needs code. The
   skills in approaches 5, 7 and 8 assume a real model photo: `validateConfig` in `shared/config.ts`
   requires one, and `CORE_RULES` in `shared/skills.ts` locks framing and pose to it. Do not force a

@@ -40,7 +40,6 @@ export default function PipelinePage({
   busyId,
   onOpen,
   onDelete,
-  onReview,
   onRefresh,
   onNew,
 }: {
@@ -51,7 +50,6 @@ export default function PipelinePage({
   busyId: string | null;
   onOpen: (id: string) => void;
   onDelete: (b: Batch) => void;
-  onReview: () => void;
   onRefresh: () => Promise<void> | void;
   /** Starts a batch from files on this computer. */
   onNew: () => void;
@@ -95,9 +93,7 @@ export default function PipelinePage({
         <div className="nx-head">
           <div>
             <h1>Delivered</h1>
-            <p>
-              Finished batches. Open one to download its ZIP or send an image back for another try.
-            </p>
+            <p>Finished batches. Open one to check its images, download the ZIP or make a video.</p>
           </div>
         </div>
         {done.length ? (
@@ -108,7 +104,7 @@ export default function PipelinePage({
                   <th>Batch</th>
                   <th className="nx-n">Images</th>
                   <th className="nx-n">Approved</th>
-                  <th className="nx-n">To review</th>
+                  <th>Check</th>
                   <th className="nx-n">Spent</th>
                   <th>Finished</th>
                   <th />
@@ -128,11 +124,13 @@ export default function PipelinePage({
                     </td>
                     <td className="nx-n nx-mono">{b.completed ?? 0}</td>
                     <td className="nx-n nx-mono">{b.approved ?? 0}</td>
-                    <td className="nx-n nx-mono">
+                    <td>
                       {(b.review ?? 0) + (b.failed ?? 0) ? (
-                        <span className="nx-chip nx-warn">{(b.review ?? 0) + (b.failed ?? 0)}</span>
+                        <span className="nx-chip nx-warn">
+                          {(b.review ?? 0) + (b.failed ?? 0)} to check
+                        </span>
                       ) : (
-                        "0"
+                        <span className="nx-chip nx-ok">All checked</span>
                       )}
                     </td>
                     <td className="nx-n nx-mono">{b.spent ? `$${b.spent.toFixed(2)}` : "–"}</td>
@@ -183,7 +181,7 @@ export default function PipelinePage({
         </div>
         <div className="nx-right">
           <button className="nx-btn" onClick={onNew}>
-            New batch from my files
+            New batch
           </button>
         </div>
       </div>
@@ -221,11 +219,6 @@ export default function PipelinePage({
                           : b.state === "paused"
                             ? "Resume"
                             : "Start"}
-                      </button>
-                    )}
-                    {ok + review > 0 && (
-                      <button className="nx-btn nx-sm" onClick={onReview}>
-                        Open in Review
                       </button>
                     )}
                     <button
@@ -278,7 +271,7 @@ export default function PipelinePage({
       ) : (
         <div className="nx-empty">
           <b>Nothing is running</b>
-          Approve a folder in the Inbox to start a batch, or upload your own files.
+          Start one under New batch, from Drive or from your own files.
         </div>
       )}
     </div>

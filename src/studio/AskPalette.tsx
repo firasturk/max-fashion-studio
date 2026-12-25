@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 
-export type AskAction = "review" | "needs" | "clips" | "drive" | "running";
+export type AskAction = "needs" | "clips" | "drive" | "running";
 
 const ACTIONS: [string, string, AskAction][] = [
-  ["Show what needs a look", "Review", "needs"],
-  ["Approve what passed QC", "Review", "review"],
-  ["Make clips from approved images", "Video", "clips"],
-  ["Check Drive for new folders", "Inbox", "drive"],
+  ["Show what needs a look", "Delivered", "needs"],
+  ["Make clips from finished images", "Delivered", "clips"],
+  ["Check Drive for new folders", "New batch", "drive"],
   ["See what is generating now", "Running", "running"],
 ];
 
