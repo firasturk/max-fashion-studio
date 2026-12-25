@@ -1,8 +1,9 @@
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { get, post } from "@/api";
 import type { ReadySkill } from "./ReadySkills";
-import type { SkillInfo } from "@shared/types";
+import type { MoodBoardInfo, SkillInfo } from "@shared/types";
+import { MOOD_BOARD_ID, moodBoardLook, withMoodBoard } from "./moodBoard";
 
 const SkillDialog = lazy(() => import("./SkillDialog"));
 const PinterestDialog = lazy(() => import("./PinterestDialog"));
@@ -10,16 +11,43 @@ const ReferenceLibrary = lazy(() => import("./ReferenceLibrary"));
 const PinLibrary = lazy(() => import("./PinLibrary"));
 const ReadySkills = lazy(() => import("./ReadySkills"));
 
+export interface MoodBoardLook {
+  info: MoodBoardInfo | null;
+  /** The default direction text of Creative direction, edited with the mood board. */
+  direction: string;
+  onSaved: (info: MoodBoardInfo, direction?: string) => void;
+}
+
 /** The looks (scene, light and pose) shared by Creative direction and both skill campaigns. */
 export default function LooksLibrary({
   skills,
+  mood,
   admin,
   onSaved,
 }: {
   skills: SkillInfo[];
+  /** Creative direction only: its mood board, listed as one of the looks. */
+  mood?: MoodBoardLook;
   admin: boolean;
   onSaved: (skills: SkillInfo[], id?: string) => void;
 }) {
+  const [moodThumb, setMoodThumb] = useState<string | undefined>();
+  const withMood = !!mood;
+  const loadMoodThumb = useCallback(() => {
+    get<{ references: { id: string }[] }>(`/api/studio/references?skill=${MOOD_BOARD_ID}`)
+      .then((r) => setMoodThumb(r.references[0]?.id))
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (withMood) loadMoodThumb();
+  }, [withMood, loadMoodThumb]);
+  const looks = mood
+    ? withMoodBoard(
+        skills,
+        moodBoardLook(mood.info, mood.direction, moodThumb),
+        !!mood.info?.hidden,
+      )
+    : skills;
   const [editor, setEditor] = useState<{ open: boolean; skill: SkillInfo | null }>({
     open: false,
     skill: null,
@@ -42,6 +70,7 @@ export default function LooksLibrary({
 
   /** After the library changes, an automatic skill gets its text rewritten from the photos. */
   async function libraryChanged(skill: SkillInfo, count: number) {
+    if (skill.id === MOOD_BOARD_ID) return loadMoodThumb();
     if (!skill.auto || count === 0) return;
     setRebuilding(true);
     try {
@@ -73,7 +102,7 @@ export default function LooksLibrary({
       <div className="nx-row">
         <div className="nx-seg" role="group" aria-label="View">
           <button aria-pressed={tab === "skills"} onClick={() => setTab("skills")}>
-            Looks <span className="nx-mono">{skills.length}</span>
+            Looks <span className="nx-mono">{looks.length}</span>
           </button>
           <button aria-pressed={tab === "ready"} onClick={() => setTab("ready")}>
             Ready to approve{" "}
@@ -112,9 +141,9 @@ export default function LooksLibrary({
             onAddedTo={libraryChanged}
           />
         </Suspense>
-      ) : skills.length ? (
+      ) : looks.length ? (
         <div className="nx-skills nx-stagger">
-          {skills.map((s) => (
+          {looks.map((s) => (
             <article className="nx-skill" key={s.id}>
               {s.thumb ? (
                 <img src={`/api/studio/references/${s.thumb}/file`} alt="" loading="lazy" />
@@ -228,6 +257,7 @@ export default function LooksLibrary({
           skill={editor.skill}
           onClose={() => setEditor((e) => ({ ...e, open: false }))}
           onSaved={onSaved}
+          onMoodBoardSaved={mood?.onSaved}
         />
       </Suspense>
     </div>

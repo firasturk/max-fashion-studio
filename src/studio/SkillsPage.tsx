@@ -12,6 +12,7 @@ import {
 import { footOutfits, footScenes } from "@shared/footwear";
 import type { SkillInfo } from "@shared/types";
 import type { ModeInfo } from "./constants";
+import type { MoodBoardLook } from "./LooksLibrary";
 import CollectionPicker, { BABY_TEXTS, FOOTWEAR_TEXTS } from "./CollectionPicker";
 
 const LooksLibrary = lazy(() => import("./LooksLibrary"));
@@ -25,6 +26,7 @@ export default function SkillsPage({
   onOpen,
   onStart,
   skills,
+  mood,
   admin,
   onSaved,
 }: {
@@ -35,6 +37,7 @@ export default function SkillsPage({
   /** Starts a new batch with this approach. */
   onStart: (id: ModeInfo["id"]) => void;
   skills: SkillInfo[];
+  mood: MoodBoardLook;
   admin: boolean;
   onSaved: (skills: SkillInfo[], id?: string) => void;
 }) {
@@ -91,7 +94,14 @@ export default function SkillsPage({
         </div>
       </div>
       <Suspense fallback={null}>
-        {looks && <LooksLibrary skills={skills} admin={admin} onSaved={onSaved} />}
+        {looks && (
+          <LooksLibrary
+            skills={skills}
+            mood={mode.id === "7" ? mood : undefined}
+            admin={admin}
+            onSaved={onSaved}
+          />
+        )}
         {isNoPrompt(mode.id) && (
           <>
             <section className="nx-photos">

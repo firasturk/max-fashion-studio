@@ -21,6 +21,8 @@ import Picker from "./Picker";
 import CollectionPicker, { BABY_TEXTS, FOOTWEAR_TEXTS } from "./CollectionPicker";
 const SkillDialog = lazyScreen(() => import("./SkillDialog"));
 import { ChevronDown, Plus, RotateCcw, Star } from "lucide-react";
+import { moodBoardLook, withMoodBoard } from "./moodBoard";
+
 const ReferenceLibrary = lazyScreen(() => import("./ReferenceLibrary"));
 const FootwearBackgrounds = lazyScreen(() => import("./FootwearBackgrounds"));
 const DirectionRules = lazyScreen(() => import("./DirectionRules"));
@@ -116,31 +118,9 @@ export default function CreativePanel({
       .then((r) => setZaidThumb(r.references[0]?.id))
       .catch(() => setZaidThumb(undefined));
   }, [zaidMode]);
-  const zaidEntry: SkillInfo = {
-    id: "zaid",
-    title: moodBoard?.title ?? "Mood board",
-    caption: moodBoard?.caption ?? "Mood board world · prompt structure",
-    description:
-      moodBoard?.description ??
-      "Each image gets a new scene from the mood board, written in the creative-direction prompt structure. Add notes below only when a batch needs something specific (a city, a colour story, a pose).",
-    goal: defaultDirection,
-    library: "",
-    favourite: !!moodBoard?.favourite,
-    builtIn: true,
-    edited: false,
-    auto: false,
-    thumb: zaidThumb,
-  };
-  // Creative direction: the Mood board entry sits first unless other skills are starred and it is
-  // not; a hidden Mood board is left out entirely.
+  const zaidEntry = moodBoardLook(moodBoard, defaultDirection, zaidThumb);
   const moodHidden = zaidMode && !!moodBoard?.hidden;
-  const skillList = !zaidMode
-    ? skills
-    : moodHidden
-      ? skills
-      : zaidEntry.favourite
-        ? [zaidEntry, ...skills]
-        : [...skills.filter((x) => x.favourite), zaidEntry, ...skills.filter((x) => !x.favourite)];
+  const skillList = zaidMode ? withMoodBoard(skills, zaidEntry, moodHidden) : skills;
   const currentSkill = skillList.find((s) => s.id === config.skill) ?? skillList[0];
   useEffect(() => {
     if (moodHidden && config.skill === "zaid" && skills[0] && !locked)

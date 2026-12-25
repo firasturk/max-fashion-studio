@@ -1281,6 +1281,22 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
                 chooseMode(id);
               }}
               skills={skills}
+              mood={{
+                info: moodBoard,
+                direction: zaidDirection,
+                onSaved: (info, direction) => {
+                  setMoodBoard(info);
+                  if (direction === undefined) return;
+                  // A batch being prepared with the untouched default follows the new text.
+                  if (!batch)
+                    setConfig((c) =>
+                      c.mode === "7" && c.prompt === zaidDirection
+                        ? { ...c, prompt: direction }
+                        : c,
+                    );
+                  setZaidDirection(direction);
+                },
+              }}
               admin={user.role === "admin"}
               onSaved={(list) => setSkills(list)}
             />
