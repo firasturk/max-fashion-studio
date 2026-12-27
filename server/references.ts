@@ -7,8 +7,8 @@ import type { ImageBytes } from "./openai";
 import type { Config } from "@shared/config";
 import {
   DETAIL_SCHEMA,
-  MAX_DETAIL_PHOTOS,
   detailInstruction,
+  maxDetails,
   parseDetailSort,
   parseRefPicks,
   pickKey,
@@ -86,7 +86,7 @@ export async function pickReference(
   ]);
 }
 
-/** Creative direction: uses a photo that is not generated as a detail photo, or leaves it out. */
+/** Creative direction and Footwear: uses a photo that is not generated as a detail photo, or leaves it out. */
 export async function setDetail(
   env: Env,
   batch: string,
@@ -96,9 +96,12 @@ export async function setDetail(
 ): Promise<void> {
   const rows = await productOf(env, batch, config, id);
   if (rows.find((r) => r.id === id)!.role === "lead")
-    throw new StudioError("This photo is generated, so it cannot be a detail photo.");
-  if (used && rows.filter((r) => r.role === "part" && r.id !== id).length >= MAX_DETAIL_PHOTOS)
-    throw new StudioError(`At most ${MAX_DETAIL_PHOTOS} detail photos per product.`);
+    throw new StudioError("This is the main photo, so it cannot be a detail photo.");
+  if (
+    used &&
+    rows.filter((r) => r.role === "part" && r.id !== id).length >= maxDetails(config.mode)
+  )
+    throw new StudioError(`At most ${maxDetails(config.mode)} detail photos per product.`);
   await run(
     env.DB,
     "UPDATE sources SET role = ? WHERE id = ? AND batch = ?",

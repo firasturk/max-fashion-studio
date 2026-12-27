@@ -121,9 +121,11 @@ import { pickReference, setDetail, sortDetails } from "./references";
 import {
   MAX_DETAIL_SORT,
   parseRefPicks,
+  maxDetails,
   picksReferences,
   usesDetailPhotos,
 } from "@shared/references";
+import { SHOE_SORT_INSTRUCTION, SHOE_SORT_SCHEMA, parseShoeSort } from "@shared/footwear";
 import {
   MAX_SORT_PHOTOS,
   SORT_INSTRUCTION,
@@ -1205,6 +1207,20 @@ studioRoutes.post("/detail-sort", async (c) => {
   return c.json({ sort: await sortDetails(c.env, photos, main) });
 });
 
+/** Footwear: the main photo of a pair and the photos that show its details. */
+studioRoutes.post("/shoe-sort", async (c) => {
+  const files = (await c.req.formData()).getAll("file");
+  if (files.length < 2 || files.length > MAX_DETAIL_SORT)
+    throw new StudioError(`Send between 2 and ${MAX_DETAIL_SORT} photos of one pair.`);
+  const photos = [];
+  for (const raw of files) {
+    const f = checkImage(raw, MAX_REFERENCE, "Photo");
+    photos.push({ bytes: await f.arrayBuffer(), mime: f.type });
+  }
+  const answer = await askVision(c.env, SHOE_SORT_INSTRUCTION, photos, SHOE_SORT_SCHEMA);
+  return c.json({ sort: parseShoeSort(answer, photos.length) });
+});
+
 /** A saved batch whose photos may change now. */
 async function restingBatch(env: Env, user: User, id: string) {
   const b = await ownedBatch(env, user, id);
@@ -1235,8 +1251,7 @@ studioRoutes.post("/sources/detail", async (c) => {
     z.object({ batch: z.string().min(1), id: z.string().min(1), used: z.boolean() }),
   );
   const { b, config } = await restingBatch(c.env, c.get("user"), batch);
-  if (!usesDetailPhotos(config.mode))
-    throw new StudioError("This approach does not use detail photos.");
+  if (!maxDetails(config.mode)) throw new StudioError("This approach does not use detail photos.");
   await setDetail(c.env, b.id, config, id, used);
   return c.json(await batchPayload(c.env, b));
 });

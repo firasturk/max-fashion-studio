@@ -14,9 +14,11 @@ import {
   usesDetailPhotos,
   type RefPicks,
 } from "@shared/references";
+import { MAX_EXTRA_ANGLES, arrangeShoes, changeShoeRole } from "@shared/footwear";
 import { isBaby, isFootwear, type BabyGender, type Config } from "@shared/config";
 import {
   expectedImages,
+  isNotFlatLay,
   outfitKey,
   outfitLabel,
   placePicked,
@@ -28,7 +30,7 @@ export interface Pending {
   /** Relative path inside the batch, e.g. `Denim/MAX_001.jpg` for folder uploads. */
   name: string;
   url: string;
-  /** part: Creative direction, a photo that only shows more of the outfit. */
+  /** part: Creative direction and Footwear, a photo that only shows more of the product. */
   role: "lead" | "part" | "supporting";
   /** Creative direction: a folder photo that is not _01 or _02; it is only saved when used. */
   extra?: boolean;
@@ -38,6 +40,8 @@ export interface Pending {
   sorting?: boolean;
   /** Changed by hand: automatic sorting leaves it alone. */
   touched?: boolean;
+  /** Footwear: the role the AI chose, to go back to. */
+  chosen?: Pending["role"];
   /** Role and baby this photo is uploaded with, kept for a retry. */
   placed?: OutfitPlace;
   /** AI Baby: the baby number the studio suggested, to go back to. */
@@ -61,6 +65,7 @@ export default function SourcesTab({
   onRemove,
   onRole,
   onRoles,
+  onRoleList,
   onBaby,
   onPack,
   genders = {},
@@ -89,6 +94,8 @@ export default function SourcesTab({
   onRemove: (url: string) => void;
   onRole: (url: string, role: Pending["role"]) => void;
   onRoles: (urls: string[], role: "lead" | "supporting") => void;
+  /** Footwear: the role of every photo in `pending`, after a change by hand. */
+  onRoleList: (roles: Pending["role"][]) => void;
   /** AI Baby: choose which baby wears a photo. */
   onBaby?: (url: string, baby: number) => void;
   /** AI Baby: a product is a pack or set, or a normal product. */
@@ -252,10 +259,28 @@ export default function SourcesTab({
   }
   /** "All" selects the usual photos: extra folder photos would each add paid images. */
   const usual = (list: Pending[]) => list.filter((p) => !p.extra).map((p) => p.url);
-  const shoePlaces = footwear ? placePicked(pending, "product") : [];
-  const leadShoe = new Set(
-    pending.filter((_, i) => shoePlaces[i]?.role === "lead").map((p) => p.url),
-  );
+  const shoeSorting = footwear && pending.some((p) => p.sorting);
+  /** Footwear: a pair keeps one main photo, so a change can move the other photos of the pair. */
+  function changeShoe(p: Pending, role: Pending["role"]) {
+    const roles = changeShoeRole(pending, pending.indexOf(p), role);
+    if (roles) onRoleList(roles);
+    else toast.error(`At most ${MAX_EXTRA_ANGLES} detail photos per pair.`);
+  }
+  /** Footwear: "All" goes back to what the AI chose. */
+  function allShoes(list: Pending[]) {
+    const wanted = new Set(list);
+    onRoleList(
+      arrangeShoes(
+        pending.map((p) => ({
+          name: p.name,
+          role: wanted.has(p)
+            ? (p.chosen ?? (isNotFlatLay(p.name) ? "supporting" : "lead"))
+            : p.role,
+        })),
+      ),
+    );
+  }
+  const used = (list: Pending[]) => list.filter((p) => p.role !== "supporting").length;
   const expected = expectedImages(config, pending);
   // AI Baby: the baby of every photo, and the products that have more than one (packs and sets).
   const places = baby ? placePicked(pending, config.babyOutfit) : [];
@@ -436,7 +461,8 @@ export default function SourcesTab({
                 {pending.length} originals
                 {folders.size
                   ? ` in ${folders.size} folder${folders.size > 1 ? "s" : ""}`
-                  : ""} · {leads} selected · {expected} AI results
+                  : ""} · {footwear ? `${used(pending)} used` : `${leads} selected`} · {expected} AI
+                results
               </span>
             </div>
           )}
@@ -445,7 +471,8 @@ export default function SourcesTab({
       {!batchOpen && pending.length > 0 && (
         <div className="selection-bar">
           <span>
-            <strong>{leads}</strong> of {pending.length} photos selected
+            <strong>{footwear ? used(pending) : leads}</strong> of {pending.length} photos{" "}
+            {footwear ? "used" : "selected"}
             {baby
               ? sorting
                 ? " · sorting the photos into babies…"
@@ -453,20 +480,22 @@ export default function SourcesTab({
               : looking
                 ? " for generation · looking for outfit details…"
                 : footwear
-                  ? ` · ${leadShoe.size} ${leadShoe.size === 1 ? "pair" : "pairs"} of shoes. Untick photos of boxes and tags.`
+                  ? shoeSorting
+                    ? " · choosing the main photo and the details…"
+                    : ` · ${leads} ${leads === 1 ? "pair" : "pairs"} of shoes`
                   : " for generation"}
           </span>
           <div className="selection-actions">
             <button
               className="text-button"
-              disabled={uploading || sorting || looking || leads === pending.length}
-              onClick={() => onRoles(usual(pending), "lead")}
+              disabled={uploading || sorting || looking || shoeSorting || leads === pending.length}
+              onClick={() => (footwear ? allShoes(pending) : onRoles(usual(pending), "lead"))}
             >
               Select all
             </button>
             <button
               className="text-button"
-              disabled={uploading || sorting || looking || leads === 0}
+              disabled={uploading || sorting || looking || shoeSorting || leads === 0}
               onClick={() =>
                 onRoles(
                   pending.map((p) => p.url),
@@ -580,8 +609,10 @@ export default function SourcesTab({
                               : s.role === "part"
                                 ? details
                                   ? "Outfit detail"
-                                  : "Another angle"
-                                : "Generated"}
+                                  : "Shoe detail"
+                                : footwear
+                                  ? "Main photo"
+                                  : "Generated"}
                           {baby && s.role !== "supporting" && s.gender
                             ? ` · ${genderWord(s.gender)}`
                             : ""}
@@ -589,14 +620,16 @@ export default function SourcesTab({
                             s.role === "lead" &&
                             ` · ${skillTitle(s.skill ?? config.skill)}`}
                         </span>
-                        {details && s.role !== "lead" && onDetail && (
+                        {(details || footwear) && s.role !== "lead" && onDetail && (
                           <label className="baby-pick">
                             <select
                               aria-label={`Use of ${s.name.split("/").pop()}`}
                               value={s.role}
                               onChange={(e) => onDetail(s.id, e.target.value === "part")}
                             >
-                              <option value="part">Outfit detail</option>
+                              <option value="part">
+                                {footwear ? "Shoe detail" : "Outfit detail"}
+                              </option>
                               <option value="supporting">Not used</option>
                             </select>
                           </label>
@@ -610,7 +643,7 @@ export default function SourcesTab({
           ))
         : pendingGroups.map(([dir, list]) => {
             const urls = list.map((p) => p.url);
-            const picked = list.filter((p) => p.role === "lead").length;
+            const picked = footwear ? used(list) : list.filter((p) => p.role === "lead").length;
             const open = !collapsed.has(dir);
             const products = baby ? productsOf(list) : [];
             return (
@@ -621,7 +654,7 @@ export default function SourcesTab({
                     <FolderOpen size={15} />
                     <strong title={dir}>{dir}</strong>
                     <span>
-                      {picked} of {list.length} selected
+                      {picked} of {list.length} {footwear ? "used" : "selected"}
                     </span>
                     {baby && productNote(list) && (
                       <span className={`baby-note ${productNote(list) === NOTHING ? "none" : ""}`}>
@@ -639,7 +672,7 @@ export default function SourcesTab({
                     <button
                       className="text-button"
                       disabled={uploading || picked === list.length || list.some((p) => p.sorting)}
-                      onClick={() => onRoles(usual(list), "lead")}
+                      onClick={() => (footwear ? allShoes(list) : onRoles(usual(list), "lead"))}
                     >
                       All
                     </button>
@@ -656,7 +689,7 @@ export default function SourcesTab({
                 {open && (
                   <div className="image-grid">
                     {list.map((p) => {
-                      const on = p.role === "lead";
+                      const on = p.role === "lead" || (footwear && p.role === "part");
                       return (
                         <article
                           className={`image-card ${p.role === "supporting" ? "skipped" : ""}`}
@@ -666,7 +699,15 @@ export default function SourcesTab({
                             <img src={p.url} alt={p.name} />
                             <label
                               className="select-box"
-                              title={on ? "Selected for generation" : "Not generated"}
+                              title={
+                                footwear
+                                  ? on
+                                    ? "Used"
+                                    : "Not used"
+                                  : on
+                                    ? "Selected for generation"
+                                    : "Not generated"
+                              }
                             >
                               <input
                                 type="checkbox"
@@ -674,7 +715,9 @@ export default function SourcesTab({
                                 // A click while the photos are being sorted would undo the choice.
                                 disabled={uploading || p.sorting}
                                 onChange={(e) =>
-                                  onRole(p.url, e.target.checked ? "lead" : "supporting")
+                                  footwear
+                                    ? changeShoe(p, e.target.checked ? "part" : "supporting")
+                                    : onRole(p.url, e.target.checked ? "lead" : "supporting")
                                 }
                               />
                               <span>{on && <Check size={14} />}</span>
@@ -688,13 +731,15 @@ export default function SourcesTab({
                               <X size={14} />
                             </button>
                             <span className="image-label">
-                              {details
-                                ? on
+                              {details || footwear
+                                ? p.role === "lead"
                                   ? "MAIN PHOTO"
                                   : p.role === "part"
-                                    ? "OUTFIT DETAIL"
+                                    ? footwear
+                                      ? "SHOE DETAIL"
+                                      : "OUTFIT DETAIL"
                                     : "NOT USED"
-                                : baby || footwear
+                                : baby
                                   ? on
                                     ? "USE"
                                     : "NOT USED"
@@ -715,11 +760,13 @@ export default function SourcesTab({
                                       ? `Same as ${shotLabel(p.sameAs)}`
                                       : "Not used"
                                 : footwear
-                                  ? !on
-                                    ? "Not used"
-                                    : leadShoe.has(p.url)
+                                  ? p.sorting
+                                    ? "Looking at this photo…"
+                                    : p.role === "lead"
                                       ? `Results ${outfitLabel(p.name)}_0_1 and _0_2`
-                                      : "Another angle of these shoes"
+                                      : on
+                                        ? "Shows more of the shoes"
+                                        : "Not used"
                                   : details && p.sorting
                                     ? "Looking at this photo…"
                                     : p.role === "part"
@@ -730,16 +777,23 @@ export default function SourcesTab({
                                           ? "Not used"
                                           : "Kept in export, not generated"}
                             </span>
-                            {details && !p.sorting && (
+                            {(details || footwear) && !p.sorting && (
                               <label className="baby-pick">
                                 <select
                                   aria-label={`Use of ${p.name.split("/").pop()}`}
                                   value={p.role}
                                   disabled={uploading}
-                                  onChange={(e) => changeRole(p, e.target.value as Pending["role"])}
+                                  onChange={(e) =>
+                                    (footwear ? changeShoe : changeRole)(
+                                      p,
+                                      e.target.value as Pending["role"],
+                                    )
+                                  }
                                 >
                                   <option value="lead">Main photo</option>
-                                  <option value="part">Outfit detail</option>
+                                  <option value="part">
+                                    {footwear ? "Shoe detail" : "Outfit detail"}
+                                  </option>
                                   <option value="supporting">Not used</option>
                                 </select>
                               </label>

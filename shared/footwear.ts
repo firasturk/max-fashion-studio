@@ -5,14 +5,14 @@
  * category.
  */
 import { type Config, isFootwear } from "./config";
-import { babySourceName, type BabyCollection } from "./baby";
+import { babySourceName, byShot, outfitKey, type BabyCollection, type SourceRole } from "./baby";
 import { outputName } from "./naming";
 import { sanitizeChildPrompt } from "./safety";
 
 export const FLATLAY_CARD = 1;
 export const MODEL_CARD = 2;
 
-/** At most this many other photos of a shoe go to the engine beside the first one. */
+/** At most this many detail photos of a shoe go to the engine beside the main one. */
 export const MAX_EXTRA_ANGLES = 4;
 
 export type FootCategory = BabyCollection;
@@ -123,6 +123,111 @@ export function parseFootRead(kind: FootReferenceKind, text: string): string {
     .filter((k) => sentence(d[k]))
     .map((k) => `${k[0].toUpperCase()}${k.slice(1)}: ${sentence(d[k])}.`)
     .join(" ");
+}
+
+/* ───────────── The main photo and the details of a pair ───────────── */
+
+interface ShoePhoto {
+  name: string;
+  role: SourceRole;
+}
+
+/**
+ * The roles every pair may have: one main photo and at most MAX_EXTRA_ANGLES details, of the
+ * photos in use. The first main photo stays; without one, the first detail takes its place.
+ */
+export function arrangeShoes(photos: ShoePhoto[]): SourceRole[] {
+  const out: SourceRole[] = photos.map(() => "supporting");
+  const pairs = new Map<string, number[]>();
+  photos.forEach((p, i) => {
+    if (p.role === "supporting") return;
+    const key = outfitKey(p.name, "product");
+    pairs.set(key, [...(pairs.get(key) ?? []), i]);
+  });
+  for (const pair of pairs.values()) {
+    pair.sort((a, b) => byShot(photos[a].name, photos[b].name));
+    const main = pair.find((i) => photos[i].role === "lead") ?? pair[0];
+    out[main] = "lead";
+    for (const i of pair.filter((i) => i !== main).slice(0, MAX_EXTRA_ANGLES)) out[i] = "part";
+  }
+  return out;
+}
+
+/**
+ * The roles after one photo is changed by hand. A new main photo turns the old one into a detail
+ * when there is room. Null when the pair already has all the details it can have.
+ */
+export function changeShoeRole(
+  photos: ShoePhoto[],
+  at: number,
+  role: SourceRole,
+): SourceRole[] | null {
+  const key = outfitKey(photos[at].name, "product");
+  const others = photos.map((p, i) => i !== at && outfitKey(p.name, "product") === key);
+  const details = photos.filter((p, i) => others[i] && p.role === "part").length;
+  const full = details >= MAX_EXTRA_ANGLES;
+  const hasMain = photos.some((p, i) => others[i] && p.role === "lead");
+  // Without another main photo the first detail moves up, which leaves room for this one.
+  if (role === "part" && full && hasMain) return null;
+  return arrangeShoes(
+    photos.map((p, i) => ({
+      name: p.name,
+      role:
+        i === at
+          ? role
+          : role === "lead" && others[i] && p.role === "lead"
+            ? full
+              ? "supporting"
+              : "part"
+            : p.role,
+    })),
+  );
+}
+
+export interface ShoeSort {
+  /** Position of the main photo. */
+  main: number;
+  /** Positions of the photos that show more of the shoes, most useful first. */
+  details: number[];
+}
+
+export const SHOE_SORT_SCHEMA = {
+  type: "object",
+  properties: {
+    first: { type: "string", enum: ["pair", "shoe", "other"] },
+    best: { type: "integer" },
+    details: { type: "array", items: { type: "integer" } },
+  },
+  required: ["first", "best", "details"],
+};
+
+export const SHOE_SORT_INSTRUCTION = `The attached images, numbered from 1 in order, are the photos of ONE pair of shoes of a footwear retailer. Answer with JSON only, with three keys. first: what image 1 shows: "pair" when both shoes of the pair are seen together and complete, "shoe" when it shows one shoe or only a part of the shoes, "other" when it is a price tag, a label, a box, packaging or an unrelated picture. best: the number of the photo that shows both shoes together, complete and most clearly, preferably from the front or a three-quarter angle; 0 when no photo shows the complete pair. details: the numbers of the photos, other than the main photo, that show something about the shoes the main photo does not show as clearly, most useful first, at most ${MAX_EXTRA_ANGLES}: the sole, the side, the heel, the toe, the laces, straps or closure, the inside, the material, the stitching or a logo. The main photo is image 1 when first is "pair", otherwise the photo in best. Choose details that differ from each other, so that together they show every side. Leave out of details: price tags, labels, boxes, packaging, near-identical repeats, other shoes or another colour, and photos too blurred to help. An empty list is a good answer when nothing adds to the main photo.`;
+
+/** Null when the answer cannot be used: the photos then keep their order. */
+export function parseShoeSort(text: string, total: number): ShoeSort | null {
+  const d = parseJson(text);
+  if (!d || !Array.isArray(d.details)) return null;
+  const ok = (i: number) => Number.isInteger(i) && i >= 0 && i < total;
+  const first = String(d.first);
+  const details = [...new Set(d.details.map((n) => Number(n) - 1))].filter(
+    (i) => ok(i) && !(i === 0 && first === "other"),
+  );
+  const best = Number(d.best) - 1;
+  const main =
+    first === "pair"
+      ? 0
+      : ok(best) && !(best === 0 && first === "other")
+        ? best
+        : first === "other"
+          ? (details[0] ?? 0)
+          : 0;
+  return { main, details: details.filter((i) => i !== main).slice(0, MAX_EXTRA_ANGLES) };
+}
+
+export function shoeRoles(sort: ShoeSort, total: number): SourceRole[] {
+  return Array.from({ length: total }, (_, i) =>
+    i === sort.main ? "lead" : sort.details.includes(i) ? "part" : "supporting",
+  );
 }
 
 /* ───────────── Matching ───────────── */
@@ -280,7 +385,7 @@ export function buildFootwearPrompt(p: FootPromptInput): string {
   const shoe = clean(p.shoe && `${p.shoe}.`);
   const extra = clean(p.extra);
   const edit = clean(p.edit);
-  const footwear = `FOOTWEAR (hero product, hard constraint): ${shoes} ${several ? "are product photos of one pair of shoes, taken from different sides" : "is the product photo of the shoes"}. Reproduce this footwear identically: the same shape, silhouette, relative dimensions, colourway, material and surface texture, strap layout and weave, stitching, sole profile and colour, insole, hardware and branding. The background of the product photos, tags, boxes and paper filling are not part of the product.${shoe ? ` The product: ${shoe}` : ""}`;
+  const footwear = `FOOTWEAR (hero product, hard constraint): ${shoes} ${several ? "are product photos of one pair of shoes" : "is the product photo of the shoes"}. Reproduce this footwear identically: the same shape, silhouette, relative dimensions, colourway, material and surface texture, strap layout and weave, stitching, sole profile and colour, insole, hardware and branding.${several ? ` Image 1 is the main photo: it sets the shape, the relative dimensions and the colours of the pair. ${p.photos > 2 ? `Images 2 to ${p.photos} show` : "Image 2 shows"} the same shoes in more detail: copy the exact sole, stitching, material, closure and logo from there instead of guessing them, and never copy the crop, the viewpoint or the number of shoes of a detail photo.` : ""} The background of the product photos, tags, boxes and paper filling are not part of the product.${shoe ? ` The product: ${shoe}` : ""}`;
   const closing = [
     extra && `EXTRA REQUEST: ${extra}`,
     edit &&

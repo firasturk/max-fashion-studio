@@ -84,9 +84,16 @@ import {
   packResultName,
   placePicked,
 } from "@shared/baby";
-import { footResultName, needsMatch, parsePicks, photoGrouping } from "@shared/footwear";
+import {
+  arrangeShoes,
+  footResultName,
+  needsMatch,
+  parsePicks,
+  photoGrouping,
+} from "@shared/footwear";
 import FootwearMatch from "./FootwearMatch";
 import { useBabySort } from "./useBabySort";
+import { useShoeSort } from "./useShoeSort";
 import type { PickedFile } from "@/lib/files";
 const PipelinePage = lazyScreen(() => import("./PipelinePage"));
 const SkillsPage = lazyScreen(() => import("./SkillsPage"));
@@ -451,6 +458,8 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
       picked = kept;
     }
     const names = new Set(pending.map((p) => stemKey(p.name)));
+    // Footwear: a photo added to a pair on screen never replaces its main photo by itself.
+    const pairs = new Set(pending.map((p) => outfitKey(p.name, "product")));
     const additions: Pending[] = [];
     let rejected = 0;
     for (const f of picked) {
@@ -470,7 +479,9 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
         role:
           extras.has(f) || (isFootwear(viewConfig.mode) && isNotFlatLay(name))
             ? "supporting"
-            : "lead",
+            : isFootwear(viewConfig.mode) && pairs.has(outfitKey(name, "product"))
+              ? "part"
+              : "lead",
         ...(extras.has(f) ? { extra: true } : {}),
       });
     }
@@ -606,6 +617,8 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
   /** AI Baby: products with their own boy or girl choice, by outfit key; the others follow the batch. */
   const [genders, setGenders] = useState<Record<string, BabyGender>>({});
   const sortingPhotos = pending.some((p) => p.sorting);
+  // Before the other sorting: it hands the photos over when the approach changes.
+  useShoeSort(isFootwear(viewConfig.mode) && !batch, pending, setPending);
   useBabySort(viewConfig, isBaby(viewConfig.mode) && !batch, pending, setPending);
   const detailing = usesDetailPhotos(viewConfig.mode);
   useDetailSort(detailing && !batch, pending, setPending);
@@ -621,7 +634,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
     if (!batch) setConfig((c) => (c.refs?.length ? { ...c, refs: [] } : c));
   }, [libraryId, batch]);
   useEffect(() => {
-    if (detailing || batch) return;
+    if (detailing || batch || isFootwear(viewConfig.mode)) return;
     setPending((all) =>
       all.some((p) => p.extra || p.role === "part")
         ? all
@@ -629,7 +642,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
             .map((p) => (p.role === "part" ? { ...p, role: "supporting" as const } : p))
         : all,
     );
-  }, [detailing, batch]);
+  }, [detailing, batch, viewConfig.mode]);
   async function pickRef(key: string, card: number, ref: string | null, id?: string) {
     if (id) {
       try {
@@ -660,9 +673,11 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
             })
           ).id;
       // AI Baby: each baby has one leading photo. A retry keeps the places of the first attempt.
-      const places = usesFlatLays(effectiveConfig.mode)
-        ? placePicked(pending, photoGrouping(effectiveConfig))
-        : null;
+      const places = isFootwear(effectiveConfig.mode)
+        ? arrangeShoes(pending).map((role) => ({ role, baby: null }))
+        : isBaby(effectiveConfig.mode)
+          ? placePicked(pending, effectiveConfig.babyOutfit)
+          : null;
       const queue = pending
         .map((p, i) => ({
           ...p,
@@ -1474,6 +1489,15 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
                           a.map((x) => (set.has(x.url) ? { ...x, role, touched: true } : x)),
                         );
                       }}
+                      onRoleList={(roles) => {
+                        const at = new Map(pending.map((p, i) => [p.url, roles[i]]));
+                        setPending((a) =>
+                          a.map((x) => {
+                            const role = at.get(x.url) ?? x.role;
+                            return x.role === role ? x : { ...x, role, touched: true };
+                          }),
+                        );
+                      }}
                       onPack={(key, pack) =>
                         setPending((a) =>
                           a.map((x) =>
@@ -1582,7 +1606,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
                     <strong>
                       {batch
                         ? `${ready.length} generated · download any time${spentSoFar ? ` · spent ≈ ${formatUsd(spentSoFar)}` : ""}${queueCost.images && queueCost.known ? ` · next run ≈ ${formatUsd(queueCost.total)}` : ""}`
-                        : `${pending.length} images selected${pendingCost.images && pendingCost.known ? ` · ${pendingCost.images} AI results ≈ ${formatUsd(pendingCost.total)}` : ""}`}
+                        : `${isFootwear(viewConfig.mode) ? `${pending.filter((p) => p.role !== "supporting").length} photos used` : `${pending.length} images selected`}${pendingCost.images && pendingCost.known ? ` · ${pendingCost.images} AI results ≈ ${formatUsd(pendingCost.total)}` : ""}`}
                     </strong>
                     <span>
                       {running

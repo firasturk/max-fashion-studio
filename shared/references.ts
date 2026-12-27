@@ -1,6 +1,7 @@
 /** Choosing reference photos before generating, and the detail photos of Creative direction. */
-import { BABY_POSES, isBaby, type BabyPose, type Config } from "./config";
+import { BABY_POSES, isBaby, isFootwear, type BabyPose, type Config } from "./config";
 import { cardsForSource, isNotFlatLay, outfitKey } from "./baby";
+import { MAX_EXTRA_ANGLES } from "./footwear";
 import { productKey, shotNumber } from "./naming";
 import { isTagPhoto } from "./drive";
 import { isCampaignShot } from "./paths";
@@ -20,6 +21,11 @@ export function picksReferences(mode: string): boolean {
 /** Creative direction: the other photos of a product show the engine more of the outfit. */
 export function usesDetailPhotos(mode: string): boolean {
   return mode === "7";
+}
+
+/** The most detail photos one product can have; 0 when the approach has none. */
+export function maxDetails(mode: string): number {
+  return isFootwear(mode) ? MAX_EXTRA_ANGLES : usesDetailPhotos(mode) ? MAX_DETAIL_PHOTOS : 0;
 }
 
 /** Reference photo chosen for an image, by image number; stored with every photo of the product. */
