@@ -23,6 +23,8 @@ export function useDetailSort(
   const running = useRef(0);
   useEffect(() => {
     if (!active) return;
+    // Cancelled: the photos still waiting to be looked at are dropped.
+    if (!pending.length) queue.current = [];
     const fresh = pending.filter((p) => p.extra && !seen.current.has(p.url));
     if (!fresh.length) return;
     for (const p of fresh) seen.current.add(p.url);

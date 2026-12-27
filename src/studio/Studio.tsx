@@ -17,6 +17,7 @@ import {
   Sun,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import {
   Select,
@@ -570,18 +571,34 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
     )
       return;
     close();
-    for (const p of pending) URL.revokeObjectURL(p.url);
-    setPending([]);
-    setBatchName("");
+    dropPhotos();
     // Every new batch starts on the normal AI Baby photos and on Auto for boy or girl.
     setConfig((c) => ({ ...c, babyCollection: "", babyGender: "auto", refs: [] }));
-    setGenders({});
-    setRefPicks({});
     setDraft(null);
     setSelection(new Set());
     setTab("sources");
     setCreating(true);
     setPage("studio");
+  }
+
+  /** Empties the batch being put together: its photos, its name and the choices made for them. */
+  function dropPhotos() {
+    for (const p of pending) URL.revokeObjectURL(p.url);
+    setPending([]);
+    setBatchName("");
+    setGenders({});
+    setRefPicks({});
+  }
+
+  /** Cancels a batch that is not saved yet. The approach and its settings stay as they are. */
+  function cancelBatch() {
+    if (batch || uploading) return;
+    const what = pending.length === 1 ? "this photo" : `these ${pending.length} photos`;
+    if (!window.confirm(`Remove ${what} and start again?`)) return;
+    dropPhotos();
+    // Such as the offer to add another folder to the same batch.
+    toast.dismiss();
+    setTab("sources");
   }
 
   /** The main page: goes back to the batch being put together, or starts an empty one. */
@@ -1626,28 +1643,36 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
                   </div>
                   <div className="footer-actions">
                     {!batch ? (
-                      <button
-                        className="primary"
-                        onClick={() => void saveBatch()}
-                        disabled={
-                          !pending.length ||
-                          uploading ||
-                          sortingPhotos ||
-                          (isFootwear(viewConfig.mode) && !viewConfig.footCategory)
-                        }
-                        title={
-                          isFootwear(viewConfig.mode) && !viewConfig.footCategory
-                            ? "Choose a category first"
-                            : undefined
-                        }
-                      >
-                        {uploading ? (
-                          <LoaderCircle className="spinning" size={17} />
-                        ) : (
-                          <Upload size={17} />
+                      <>
+                        <button
+                          className="primary"
+                          onClick={() => void saveBatch()}
+                          disabled={
+                            !pending.length ||
+                            uploading ||
+                            sortingPhotos ||
+                            (isFootwear(viewConfig.mode) && !viewConfig.footCategory)
+                          }
+                          title={
+                            isFootwear(viewConfig.mode) && !viewConfig.footCategory
+                              ? "Choose a category first"
+                              : undefined
+                          }
+                        >
+                          {uploading ? (
+                            <LoaderCircle className="spinning" size={17} />
+                          ) : (
+                            <Upload size={17} />
+                          )}
+                          {progress ? `Saving ${progress.done} / ${progress.total}` : "Save batch"}
+                        </button>
+                        {pending.length > 0 && (
+                          <button className="secondary" onClick={cancelBatch} disabled={uploading}>
+                            <X size={17} />
+                            Cancel
+                          </button>
                         )}
-                        {progress ? `Saving ${progress.done} / ${progress.total}` : "Save batch"}
-                      </button>
+                      </>
                     ) : (
                       <>
                         {running ? (
