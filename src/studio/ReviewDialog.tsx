@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/dialog";
 import { BABY_POSE_LABEL, type OutfitRead } from "@shared/baby";
 import type { BabyPose } from "@shared/config";
+import { costsShown } from "@shared/pricing";
 import type { QA, Source, Task } from "@shared/types";
 import Zoomable from "./Zoomable";
 import CompareSlider from "./CompareSlider";
@@ -287,7 +288,7 @@ export default function ReviewDialog({
                       Face: {qa.sameFace ? "same" : "different"}
                     </span>
                   )}
-                {task && task.cost > 0 && (
+                {costsShown() && task && task.cost > 0 && (
                   <span className="qa-chip">≈ ${task.cost.toFixed(2)}</span>
                 )}
                 {qa.notes && <span className="qa-notes-inline">{qa.notes}</span>}

@@ -110,6 +110,12 @@ export function estimateCost(
   };
 }
 
+/** The team asked for the studio without costs until this moment (1 January 2027, Gulf time). */
+export const COSTS_BACK_AT = Date.parse("2027-01-01T00:00:00+04:00");
+
+/** Costs are still counted and stored while they are not shown. */
+export const costsShown = (at = Date.now()): boolean => at >= COSTS_BACK_AT;
+
 export function formatUsd(n: number): string {
   if (n >= 100) return `$${Math.round(n)}`;
   if (n >= 10) return `$${n.toFixed(1)}`;

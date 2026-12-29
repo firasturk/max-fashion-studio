@@ -22,7 +22,7 @@ import {
   type ReviewSubject,
 } from "./review";
 import { shoeFiles } from "./shoes";
-import { estimateCost } from "@shared/pricing";
+import { costsShown, estimateCost } from "@shared/pricing";
 import { notify } from "./notify";
 import {
   StudioError,
@@ -3129,7 +3129,7 @@ async function settleIdle(env: Env, batch: BatchRow, config: Config): Promise<vo
       await notify(
         env,
         `Batch finished: ${row.name}`,
-        `${row.total} images generated. ${row.review} need review, ${row.failed} failed. Estimated spend $${(row.spent ?? 0).toFixed(2)}.`,
+        `${row.total} images generated. ${row.review} need review, ${row.failed} failed.${costsShown() ? ` Estimated spend $${(row.spent ?? 0).toFixed(2)}.` : ""}`,
       );
   }
 }

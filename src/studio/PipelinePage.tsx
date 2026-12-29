@@ -2,6 +2,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { post } from "@/api";
 import type { Batch, SkillInfo } from "@shared/types";
+import { costsShown } from "@shared/pricing";
 import { isSkillCampaign, type Config } from "@shared/config";
 
 import { MODES, isFinished, type ModeInfo } from "./constants";
@@ -105,7 +106,7 @@ export default function PipelinePage({
                   <th className="nx-n">Images</th>
                   <th className="nx-n">Approved</th>
                   <th>Check</th>
-                  <th className="nx-n">Spent</th>
+                  {costsShown() && <th className="nx-n">Spent</th>}
                   <th>Finished</th>
                   <th />
                 </tr>
@@ -133,7 +134,9 @@ export default function PipelinePage({
                         <span className="nx-chip nx-ok">All checked</span>
                       )}
                     </td>
-                    <td className="nx-n nx-mono">{b.spent ? `$${b.spent.toFixed(2)}` : "–"}</td>
+                    {costsShown() && (
+                      <td className="nx-n nx-mono">{b.spent ? `$${b.spent.toFixed(2)}` : "–"}</td>
+                    )}
                     <td className="nx-muted">{when(b.updated)}</td>
                     <td>
                       <span className="nx-row nx-end">
@@ -262,7 +265,9 @@ export default function PipelinePage({
                   <span>
                     <b>{failed}</b> failed
                   </span>
-                  <span className="nx-mono">{b.spent ? `$${b.spent.toFixed(2)} spent` : ""}</span>
+                  <span className="nx-mono">
+                    {costsShown() && b.spent ? `$${b.spent.toFixed(2)} spent` : ""}
+                  </span>
                 </div>
               </article>
             );

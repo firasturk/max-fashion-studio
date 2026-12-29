@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { estimateCost, formatUsd, referencesFor } from "../shared/pricing";
+import { costsShown, estimateCost, formatUsd, referencesFor } from "../shared/pricing";
 import { DEFAULT_CONFIG, type Config } from "../shared/config";
 
 const base: Config = { ...DEFAULT_CONFIG, mode: "4", input: "model", count: 3, size: "2K" };
 
 describe("cost estimates", () => {
+  it("come back by themselves on 1 January 2027", () => {
+    expect(costsShown(Date.parse("2026-12-31T19:59:59Z"))).toBe(false);
+    expect(costsShown(Date.parse("2026-12-31T20:00:00Z"))).toBe(true);
+  });
   it("prices Google per image, halved in economy mode", () => {
     const g = estimateCost({ ...base, model: "gemini-3-pro-image" }, 10);
     expect(g.total).toBeCloseTo(1.34, 2);

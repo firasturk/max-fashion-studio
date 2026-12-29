@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { get, post } from "@/api";
+import { costsShown } from "@shared/pricing";
 import type { SkillInfo } from "@shared/types";
 import type { DriveState, Folder } from "./drive";
 import { skillTone } from "./tone";
@@ -417,7 +418,7 @@ export default function DriveStrip({
                       <dt>Estimate</dt>
                       <dd className="nx-mono">
                         {f.files
-                          ? `$${cost.toFixed(2)} · about ${Math.max(1, Math.round(f.files / 5))} min`
+                          ? `${costsShown() ? `$${cost.toFixed(2)} · ` : ""}about ${Math.max(1, Math.round(f.files / 5))} min`
                           : "–"}
                       </dd>
                       {f.products > 0 && (

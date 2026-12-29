@@ -55,7 +55,7 @@ import {
   usesFlatLays,
   type BabyGender,
 } from "@shared/config";
-import { estimateCost, formatUsd } from "@shared/pricing";
+import { costsShown, estimateCost, formatUsd } from "@shared/pricing";
 import {
   numberOutputs,
   outputExt,
@@ -427,6 +427,7 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
     ),
   );
   const toRun = tasks.filter((t) => t.status === "queued" || t.status === "failed");
+  const showCosts = costsShown();
   const spentSoFar = tasks.reduce((n, t) => n + (t.cost || 0), 0);
   const queueCost = estimateCost(
     effectiveConfig,
@@ -779,7 +780,9 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
     }
     if (queueCost.known && spendThreshold > 0 && queueCost.total > spendThreshold) {
       const ok = window.confirm(
-        `This run is estimated at ${formatUsd(queueCost.total)} for ${queueCost.images} images on ${effectiveConfig.model}. Continue?`,
+        showCosts
+          ? `This run is estimated at ${formatUsd(queueCost.total)} for ${queueCost.images} images on ${effectiveConfig.model}. Continue?`
+          : `This is a large run: ${queueCost.images} paid images on ${effectiveConfig.model}. Continue?`,
       );
       if (!ok) return;
     }
@@ -1063,7 +1066,8 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
   const settled = tasks.filter(
     (t) => t.status === "ready" || t.status === "approved" || t.status === "failed",
   );
-  const costTag = queueCost.images && queueCost.known ? ` · ≈ ${formatUsd(queueCost.total)}` : "";
+  const costTag =
+    showCosts && queueCost.images && queueCost.known ? ` · ≈ ${formatUsd(queueCost.total)}` : "";
   // A batch that already ran and stopped (paused on an error, or idle with work left) resumes rather than starts.
   const resumes = !!batch && batch.state === "paused" && queued.length > 0;
   const startLabel =
@@ -1624,8 +1628,8 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
                   <div>
                     <strong>
                       {batch
-                        ? `${ready.length} generated · download any time${spentSoFar ? ` · spent ≈ ${formatUsd(spentSoFar)}` : ""}${queueCost.images && queueCost.known ? ` · next run ≈ ${formatUsd(queueCost.total)}` : ""}`
-                        : `${isFootwear(viewConfig.mode) ? `${pending.filter((p) => p.role !== "supporting").length} photos used` : `${pending.length} images selected`}${pendingCost.images && pendingCost.known ? ` · ${pendingCost.images} AI results ≈ ${formatUsd(pendingCost.total)}` : ""}`}
+                        ? `${ready.length} generated · download any time${showCosts && spentSoFar ? ` · spent ≈ ${formatUsd(spentSoFar)}` : ""}${showCosts && queueCost.images && queueCost.known ? ` · next run ≈ ${formatUsd(queueCost.total)}` : ""}`
+                        : `${isFootwear(viewConfig.mode) ? `${pending.filter((p) => p.role !== "supporting").length} photos used` : `${pending.length} images selected`}${pendingCost.images && pendingCost.known ? ` · ${pendingCost.images} AI results${showCosts ? ` ≈ ${formatUsd(pendingCost.total)}` : ""}` : ""}`}
                     </strong>
                     <span>
                       {running
@@ -1635,10 +1639,10 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
                           : batch
                             ? unmatched
                               ? "Match every pair of shoes in the Match tab, then press Generate."
-                              : queueCost.images && queueCost.known
+                              : showCosts && queueCost.images && queueCost.known
                                 ? `Estimate at ${formatUsd(queueCost.perImage)} per image on ${effectiveConfig.model}${queueCost.economy ? " (economy)" : ""}. Retries and revisions cost extra.`
                                 : "Originals and results are saved."
-                            : pendingCost.images && pendingCost.known
+                            : showCosts && pendingCost.images && pendingCost.known
                               ? `Estimate at ${formatUsd(pendingCost.perImage)} per image on ${effectiveConfig.model}${pendingCost.economy ? " (economy)" : ""}. Originals will be saved before generation.`
                               : "Originals will be saved before generation."}
                     </span>
