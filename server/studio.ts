@@ -46,6 +46,7 @@ import { StudioError, errorMessage } from "./errors";
 import { all, first, run, now, uuid } from "./db";
 import {
   advanceBatch,
+  clearGoogleEmpty,
   engineConfigured,
   keyLooksValid,
   makeClient,
@@ -72,6 +73,7 @@ import {
 import { GOOGLE_MODELS } from "./google";
 import { parseServiceAccount, VertexImageClient } from "./vertex";
 import { FAL_MODELS } from "./fal";
+import { HFM_MODELS } from "./hfmcp";
 import { listSkills, saveSkillsOrder, setFavourite, readMoodBoard, writeMoodBoard } from "./skills";
 import { buildSkillFromReferences } from "./skillbuilder";
 import { SKILLS } from "@shared/skills";
@@ -441,6 +443,8 @@ studioRoutes.post("/engine/google-key", async (c) => {
   if (!check.ok) throw new StudioError(`Google rejected this key: ${check.message}`, 400);
   await setSetting(c.env, GOOGLE_KEY_SETTING, key);
   await deleteSetting(c.env, MODELS_CACHE);
+  // A key saved again (after a top-up, or a new one) is tried at once, not after the ten minutes.
+  await clearGoogleEmpty(c.env);
   return c.json({ ok: true, message: check.message });
 });
 
@@ -1398,7 +1402,7 @@ studioRoutes.get("/engine/models", async (c) => {
       const parsed = JSON.parse(cached) as { at: number; models: { slug: string }[] };
       // A cache from before a model was added to the lists is stale, whatever its age.
       const known = new Set(parsed.models.map((m) => m.slug));
-      const complete = GOOGLE_MODELS.every((m) => known.has(m.slug));
+      const complete = [...GOOGLE_MODELS, ...HFM_MODELS].every((m) => known.has(m.slug));
       if (complete && now() - parsed.at < 60 * 60 * 1000)
         return c.json({ models: parsed.models, cached: true });
     }
@@ -1451,6 +1455,14 @@ studioRoutes.get("/engine/models", async (c) => {
   } else {
     for (const m of FAL_MODELS) models.push({ ...m, enabled: false, reason: "add a fal.ai key" });
   }
+  // The team's Higgsfield account (the sign-in on the Video page): no key, it is on once connected.
+  const hfmOn = await videoConnected(c.env);
+  for (const m of HFM_MODELS)
+    models.push({
+      ...m,
+      enabled: hfmOn,
+      reason: hfmOn ? "" : "connect Higgsfield on the Video page",
+    });
   if (await engineConfigured(c.env)) {
     const client = await makeClient(c.env);
     const probed = await Promise.all(
@@ -1533,6 +1545,12 @@ studioRoutes.post("/engine/model", async (c) => {
   if (FAL_MODELS.some((m) => m.slug === model)) {
     const check = await (await makeFalClient(c.env)).verify();
     if (!check.ok) throw new StudioError(`fal.ai key problem: ${check.message}`);
+    await setSetting(c.env, ENGINE_MODEL_SETTING, model);
+    return c.json({ ok: true, message: `Model "${model}" is available.` });
+  }
+  if (HFM_MODELS.some((m) => m.slug === model)) {
+    if (!(await videoConnected(c.env)))
+      throw new StudioError("Connect Higgsfield on the Video page first.");
     await setSetting(c.env, ENGINE_MODEL_SETTING, model);
     return c.json({ ok: true, message: `Model "${model}" is available.` });
   }

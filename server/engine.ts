@@ -44,6 +44,8 @@ import {
   type PromptImages,
 } from "@shared/prompts";
 import {
+  askVisionClaude,
+  buildBriefWithClaude,
   buildBriefWithGoogle,
   buildBriefWithOpenAI,
   planRun,
@@ -86,7 +88,9 @@ import {
 import { parseDirectionRules, ruleOn } from "@shared/direction-rules";
 import type { QA } from "@shared/types";
 import {
+  deleteSetting,
   getSetting,
+  resolveAnthropicKey,
   resolveEngineKey,
   resolveEngineModel,
   resolveFalKey,
@@ -100,6 +104,17 @@ import { VertexImageClient } from "./vertex";
 import { RUNNER_LOCATIONS, visionGoogle } from "./vision";
 import { FAL_MODELS, FalClient, decodeFalHandle, encodeFalHandle, isFalModel } from "./fal";
 import { signObjectUrl } from "./signed";
+import { videoConnected } from "./video";
+import {
+  HFM_PARALLEL,
+  HFM_TIMEOUT_MS,
+  decodeHfmHandle,
+  hfmJobStates,
+  isHfmModel,
+  standInModel,
+  submitHfmImage,
+  type ImageJobState,
+} from "./hfmcp";
 import { twinFor } from "./twin";
 import { hairText } from "@shared/models";
 import {
@@ -334,6 +349,7 @@ async function finalizeInFlight(env: Env, batch: BatchRow, config: Config): Prom
   );
   if (!inflight.length) return;
   const client = (await engineConfigured(env)) ? await makeClient(env) : null;
+  const onHiggsfield: TaskRow[] = [];
 
   for (const task of inflight) {
     const age = now() - (task.leased_at ?? now());
@@ -390,6 +406,10 @@ async function finalizeInFlight(env: Env, batch: BatchRow, config: Config): Prom
     }
     if (task.request_id.startsWith("fal:")) {
       await finalizeFal(env, batch, config, task);
+      continue;
+    }
+    if (task.request_id.startsWith("hfm:")) {
+      onHiggsfield.push(task);
       continue;
     }
     if (task.request_id.startsWith("queue:")) {
@@ -464,6 +484,7 @@ async function finalizeInFlight(env: Env, batch: BatchRow, config: Config): Prom
       );
     }
   }
+  if (onHiggsfield.length) await finalizeHfm(env, batch, config, onHiggsfield);
 }
 
 async function storeResult(
@@ -511,7 +532,9 @@ async function storeResultBytes(
       ? "fabric"
       : "garment";
   let qa: QA;
-  const googleKey = (await resolveGoogleAuth(env)).auth;
+  // While Google's balance is empty its review cannot run either: the image waits for a person.
+  const empty = await googleEmpty(env);
+  const googleKey = empty ? null : (await resolveGoogleAuth(env)).auth;
   const openaiKey = googleKey ? null : (await resolveOpenAIKey(env)).key;
   if (googleKey || openaiKey) {
     try {
@@ -545,6 +568,7 @@ async function storeResultBytes(
           ? await reviewWithGoogle(googleKey, job)
           : await reviewWithOpenAI(openaiKey!, job);
       } catch (e) {
+        if (googleKey && isCreditsDepleted(e)) await markGoogleEmpty(env, e);
         const oa = googleKey ? (await resolveOpenAIKey(env)).key : null;
         if (oa && googleUnavailable(e)) qa = await reviewWithOpenAI(oa, job);
         else throw e;
@@ -553,7 +577,9 @@ async function storeResultBytes(
       qa = manualQA(`Automatic review unavailable (${errorMessage(e)}). Check manually.`);
     }
   } else {
-    qa = manualQA();
+    qa = empty
+      ? manualQA("Automatic review is paused while Google's balance is empty. Check manually.")
+      : manualQA();
   }
 
   const wantsCenter = centeringApplies(config, task.card);
@@ -637,6 +663,32 @@ async function settleFailedAttempt(
   console.error(
     `[attempt failed] ${task.id} attempt=${task.attempts} ${e instanceof Error ? e.name : ""} ${message.slice(0, 300)}`,
   );
+  // The Higgsfield account was standing in for an empty Google balance and could not take this
+  // image (no credits, sign-in expired, an answer it did not expect, no prompt writer left): the
+  // batch waits, as it did before there was a stand-in, and no image is failed over it.
+  if (
+    isHfmModel(config.model) &&
+    (await ownModelIsGoogle(env, batch, task)) &&
+    !isRateLimit(e) &&
+    !isContentPolicyError(message) &&
+    !(isTransientEngineError(e) && task.attempts < MAX_AUTO_ATTEMPTS)
+  ) {
+    await run(env.DB, "UPDATE tasks SET attempts = MAX(0, attempts - 1) WHERE id = ?", task.id);
+    const reason = `Google's prepaid balance is empty, and the stand-in (the Higgsfield account) could not make this image: ${message.slice(0, 220)} Top up Google (aistudio.google.com, Billing), then resume the batch.`;
+    await requeue(env, task, reason);
+    await pauseBatch(env, batch.id, reason);
+    return;
+  }
+  // Google's prepaid balance is empty: while the Higgsfield account is connected the image goes
+  // there instead, the attempt is given back, and the batch keeps running.
+  if (isCreditsDepleted(e) && isGoogleModel(config.model)) {
+    await markGoogleEmpty(env, e);
+    if (await videoConnected(env)) {
+      await run(env.DB, "UPDATE tasks SET attempts = MAX(0, attempts - 1) WHERE id = ?", task.id);
+      await requeue(env, task, STAND_IN_NOTE);
+      return;
+    }
+  }
   // The engine an image was moved to after a refusal is not usable (disabled, or out of credits):
   // try the next one, and never pause the whole batch over it.
   if (task.model && (isModelUnavailable(message) || isCreditsDepleted(e))) {
@@ -687,6 +739,96 @@ const VERTEX_THROTTLED_UNTIL = "vertex_throttled_until";
 
 async function narrowVertex(env: Env): Promise<void> {
   await setSetting(env, VERTEX_THROTTLED_UNTIL, String(now() + VERTEX_THROTTLE_MS));
+}
+
+/**
+ * Google answered "prepaid balance empty". Remembered for ten minutes (a setting, since the queue
+ * consumers and the cron run in different isolates); after that Google is tried again, so the
+ * studio goes back to it on its own once the balance is topped up.
+ */
+const GOOGLE_EMPTY = "google_empty";
+const GOOGLE_EMPTY_MS = 10 * 60 * 1000;
+const STAND_IN_NOTE =
+  "Google's prepaid balance is empty; this image is being made on the Higgsfield account instead.";
+
+interface GoogleEmpty {
+  until: number;
+  since: number;
+  message: string;
+}
+
+async function readGoogleEmpty(env: Env): Promise<GoogleEmpty | null> {
+  try {
+    const v = JSON.parse((await getSetting(env, GOOGLE_EMPTY)) || "null") as GoogleEmpty | null;
+    return v && typeof v.until === "number" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function googleEmpty(env: Env): Promise<GoogleEmpty | null> {
+  const v = await readGoogleEmpty(env);
+  return v && now() < v.until ? v : null;
+}
+
+/** Called when Google's key is saved again: the next image goes straight back to Google. */
+export async function clearGoogleEmpty(env: Env): Promise<void> {
+  await deleteSetting(env, GOOGLE_EMPTY);
+}
+
+export async function markGoogleEmpty(env: Env, e: unknown): Promise<void> {
+  const previous = await readGoogleEmpty(env);
+  // Several images hit the empty balance in the same second: one of them records it.
+  if (previous && previous.until - now() > GOOGLE_EMPTY_MS - 60_000) return;
+  const fresh = !previous || now() > previous.until + 30 * 60 * 1000;
+  await setSetting(
+    env,
+    GOOGLE_EMPTY,
+    JSON.stringify({
+      until: now() + GOOGLE_EMPTY_MS,
+      since: fresh ? now() : previous!.since,
+      // Worded so that every later check reads it as an empty balance, whichever call found it.
+      message: `Google credits are used up. ${errorMessage(e).slice(0, 240)}`,
+    } satisfies GoogleEmpty),
+  );
+  if (!fresh) return;
+  const standIn = await videoConnected(env);
+  console.log(`[google empty] ${errorMessage(e).slice(0, 200)}; stand-in=${standIn}`);
+  if (standIn)
+    await notify(
+      env,
+      "Google's balance is empty",
+      "Batches keep running: images are made on the Higgsfield account (Nano Banana Pro, then Seedream 5.5) until Google is topped up (aistudio.google.com, Billing). The studio goes back to Google on its own within ten minutes of the top-up.",
+    );
+}
+
+/** The batch (or the Google model a refusal moved this image to) is Google's own. */
+async function ownModelIsGoogle(env: Env, batch: BatchRow, task: TaskRow): Promise<boolean> {
+  if (task.model) return isGoogleModel(task.model);
+  const own = (JSON.parse(batch.config) as Config).model || (await resolveEngineModel(env));
+  return isGoogleModel(own);
+}
+
+/** Google batches run on the Higgsfield account: Google is empty and that account is connected. */
+async function standInActive(env: Env): Promise<boolean> {
+  return !!(await googleEmpty(env)) && (await videoConnected(env));
+}
+
+/**
+ * The config an image runs with right now: its own engine after a refusal, and the Higgsfield
+ * stand-in for a Google model while Google's balance is empty. `attempts` is the count before
+ * this attempt was claimed.
+ */
+export async function effectiveConfig(
+  env: Env,
+  config: Config,
+  task: TaskRow,
+  attempts = task.attempts,
+): Promise<Config> {
+  const cfg = taskConfig(config, task);
+  if (isGoogleModel(cfg.model) && (await standInActive(env)))
+    return { ...cfg, model: standInModel(attempts), economy: false };
+  return cfg;
 }
 
 /**
@@ -793,6 +935,7 @@ async function submitNext(
   const openai = isOpenAIModel(config.model);
   const google = isGoogleModel(config.model);
   const fal = isFalModel(config.model);
+  const hfm = isHfmModel(config.model);
   const sync = openai || (google && !config.economy);
   // Without the queue a synchronous engine holds this request open, so HTTP drivers leave it to
   // the cron; with the queue the submission is a message and any driver may send it.
@@ -824,6 +967,15 @@ async function submitNext(
       );
       return;
     }
+  } else if (hfm) {
+    if (!(await videoConnected(env))) {
+      await pauseBatch(
+        env,
+        batch.id,
+        "The Higgsfield account is not connected. Connect it on the Video page and resume.",
+      );
+      return;
+    }
   } else if (!(await engineConfigured(env))) {
     await pauseBatch(
       env,
@@ -846,8 +998,13 @@ async function submitNext(
   );
   // Synchronous engines hold a connection per image, so they are capped; fal.ai queues on its side.
   const slots =
-    (fal ? FAL_PARALLEL : google ? await googleParallel(env, vertexActive) : concurrency(env)) -
-    (processing?.n ?? 0);
+    (fal
+      ? FAL_PARALLEL
+      : hfm
+        ? HFM_PARALLEL
+        : google
+          ? await googleParallel(env, vertexActive)
+          : concurrency(env)) - (processing?.n ?? 0);
   if (slots <= 0) return;
   // Prompts are written ahead of submission: every set leader first, then the followers whose
   // leader already has a prompt, so a follower only waits for the leader's image, not its text.
@@ -858,11 +1015,28 @@ async function submitNext(
   let candidates = await eligibleQueued(env, batch, config, slots);
   if (SKILL_MODES.has(config.mode) && !fansOut(env))
     candidates = candidates.filter((t) => !!t.brief);
-  const client = openai || google || fal ? null : await makeClient(env, undefined, config.model);
+  const client =
+    openai || google || fal || hfm ? null : await makeClient(env, undefined, config.model);
+  let hfmRoom: number | null = null;
 
   for (const task of candidates) {
-    // An image moved to another engine after a refusal runs on that engine, with that engine's rules.
-    const cfg = taskConfig(config, task);
+    // An image moved to another engine after a refusal runs on that engine, with that engine's
+    // rules; a Google image runs on the Higgsfield account while Google's balance is empty.
+    const cfg = await effectiveConfig(env, config, task);
+    const tHfm = isHfmModel(cfg.model);
+    if (tHfm) {
+      // The Higgsfield account takes a few images at a time, whichever batch they come from.
+      // Images still on their way there (claimed or queued) count too.
+      if (hfmRoom === null) {
+        const busy = await first<{ n: number }>(
+          env.DB,
+          "SELECT COUNT(*) AS n FROM tasks WHERE status IN ('processing','finalizing') AND (request_id IS NULL OR request_id LIKE 'queue:%' OR request_id LIKE 'hfm:%')",
+        );
+        hfmRoom = HFM_PARALLEL - (busy?.n ?? 0);
+      }
+      if (hfmRoom <= 0) continue;
+      hfmRoom--;
+    }
     const tFal = isFalModel(cfg.model);
     const tGoogle = isGoogleModel(cfg.model);
     const tOpenai = isOpenAIModel(cfg.model);
@@ -885,7 +1059,11 @@ async function submitNext(
     try {
       const requestId = tFal
         ? await submitFalTask(env, batch, cfg, task)
-        : tGoogle && economy
+        : tHfm
+          ? fansOut(env)
+            ? await enqueueImage(env, batch, task, token)
+            : await submitHfmTask(env, batch, cfg, task)
+          : tGoogle && economy
           ? await submitGoogleBackgroundTask(env, batch, cfg, task)
           : syncEngine && fansOut(env)
             ? await enqueueImage(env, batch, task, token)
@@ -939,7 +1117,9 @@ async function disabledModels(env: Env): Promise<Set<string>> {
 function vendorOf(model: string | undefined | null): string {
   return isFalModel(model)
     ? "fal"
-    : isOpenAIModel(model)
+    : isHfmModel(model)
+      ? "hfm"
+      : isOpenAIModel(model)
       ? "openai"
       : isGoogleModel(model)
         ? "google"
@@ -1258,9 +1438,13 @@ async function ensureBrief(
         throw e;
       }
     }
+    // Google's balance is known to be empty: go straight to the stand-ins instead of asking it again.
+    const known = await googleEmpty(env);
+    if (known) return standInBrief(new StudioError(known.message, 502));
     try {
       return await buildBriefWithGoogle(google!, req);
     } catch (e) {
+      if (isCreditsDepleted(e)) await markGoogleEmpty(env, e);
       // Every Google text model blocked this photo's prompt request: OpenAI writes it when it can;
       // if it cannot (no key credit, its own refusal), Google's verdict stands.
       if (openai && isContentPolicyError(errorMessage(e))) {
@@ -1272,23 +1456,42 @@ async function ensureBrief(
         }
       }
       // Gemini refuses some Cloudflare regions, a drained prepaid balance, or throttles the key;
-      // OpenAI takes over for this prompt.
-      if (openai && (googleUnavailable(e) || isRateLimit(e))) {
-        console.log(`[builder] Google unavailable, using OpenAI: ${errorMessage(e).slice(0, 160)}`);
-        try {
-          return await buildBriefWithOpenAI(openai, req);
-        } catch (e2) {
-          // A rejected OpenAI key is not this image's fault: keep Google's own verdict (a rate
-          // limit waits and retries) instead of failing the image on the stand-in's error.
-          if (isBadKey(e2)) {
-            console.error(`[builder] OpenAI key rejected: ${errorMessage(e2).slice(0, 160)}`);
-            throw e;
-          }
-          throw e2;
-        }
-      }
+      // another vendor takes over for this prompt.
+      if (googleUnavailable(e) || isRateLimit(e)) return standInBrief(e);
       throw e;
     }
+  };
+  /**
+   * Google cannot write this prompt (`cause`): OpenAI writes it when it can, then Claude when
+   * Google is out of reach altogether. When nobody can, Google's own error is the verdict.
+   */
+  const standInBrief = async (cause: unknown): Promise<EditorialBrief> => {
+    const claude = googleUnavailable(cause) ? (await resolveAnthropicKey(env)).key : null;
+    if (openai) {
+      console.log(
+        `[builder] Google unavailable, using OpenAI: ${errorMessage(cause).slice(0, 160)}`,
+      );
+      try {
+        return await buildBriefWithOpenAI(openai, req);
+      } catch (e2) {
+        // A rejected OpenAI key is not this image's fault: keep Google's own verdict (a rate
+        // limit waits and retries) instead of failing the image on the stand-in's error.
+        if (isBadKey(e2)) {
+          console.error(`[builder] OpenAI key rejected: ${errorMessage(e2).slice(0, 160)}`);
+          if (!claude) throw cause;
+        } else if (!claude) throw e2;
+        else console.error(`[builder] OpenAI stand-in failed: ${errorMessage(e2).slice(0, 160)}`);
+      }
+    }
+    if (claude) {
+      console.log(`[builder] Google unavailable, using Claude: ${errorMessage(cause).slice(0, 160)}`);
+      try {
+        return await buildBriefWithClaude(claude, req);
+      } catch (e3) {
+        console.error(`[builder] Claude stand-in failed: ${errorMessage(e3).slice(0, 160)}`);
+      }
+    }
+    throw cause;
   };
   let brief = await build();
   // Zaid creative direction: a short draft gets one more attempt with the shortfall spelled out.
@@ -1956,21 +2159,40 @@ export async function askVision(
   const openai = (await resolveOpenAIKey(env)).key;
   if (!google && !openai) throw new StudioError("Connect Google or OpenAI first.", 428, true);
   if (!google) return askVisionOpenAI(openai!, instruction, images, fetch, "gpt-4.1-mini");
+  // OpenAI answers when it can, then Claude when Google is out of reach altogether (empty balance,
+  // refused region). When nobody can, Google's own error is the verdict.
+  const standIn = async (cause: unknown): Promise<string> => {
+    const claude = googleUnavailable(cause) ? (await resolveAnthropicKey(env)).key : null;
+    if (openai) {
+      console.error(`[vision] Google failed, trying OpenAI: ${errorMessage(cause).slice(0, 200)}`);
+      try {
+        return await askVisionOpenAI(openai, instruction, images, fetch, "gpt-4.1-mini");
+      } catch (e2) {
+        if (isBadKey(e2)) {
+          console.error(`[vision] OpenAI key rejected: ${errorMessage(e2).slice(0, 160)}`);
+          if (!claude) throw cause;
+        } else if (!claude) throw e2;
+        else console.error(`[vision] OpenAI stand-in failed: ${errorMessage(e2).slice(0, 160)}`);
+      }
+    }
+    if (claude) {
+      console.error(`[vision] Google failed, trying Claude: ${errorMessage(cause).slice(0, 200)}`);
+      try {
+        return await askVisionClaude(claude, instruction, images, schema);
+      } catch (e3) {
+        console.error(`[vision] Claude stand-in failed: ${errorMessage(e3).slice(0, 160)}`);
+      }
+    }
+    throw cause;
+  };
+  const known = await googleEmpty(env);
+  if (known) return standIn(new StudioError(known.message, 502));
   try {
     return await visionGoogle(env, google, instruction, images, schema);
   } catch (e) {
-    const detail = errorMessage(e);
-    if (!openai || !(googleUnavailable(e) || isRateLimit(e))) throw e;
-    console.error(`[vision] Google failed, trying OpenAI: ${detail.slice(0, 200)}`);
-    try {
-      return await askVisionOpenAI(openai, instruction, images, fetch, "gpt-4.1-mini");
-    } catch (e2) {
-      if (isBadKey(e2)) {
-        console.error(`[vision] OpenAI key rejected: ${errorMessage(e2).slice(0, 160)}`);
-        throw e;
-      }
-      throw e2;
-    }
+    if (isCreditsDepleted(e)) await markGoogleEmpty(env, e);
+    if (!(googleUnavailable(e) || isRateLimit(e))) throw e;
+    return standIn(e);
   }
 }
 
@@ -2476,11 +2698,21 @@ export async function runImageJob(env: Env, job: ImageJob): Promise<void> {
   if (!batch) return;
   const config = JSON.parse(batch.config) as Config;
   if (!config.model) config.model = await resolveEngineModel(env);
-  const cfg = taskConfig(config, task);
   // The submit functions take the row as it was before the claim counted this attempt.
   const claimed = { ...task, attempts: task.attempts - 1 };
+  const cfg = await effectiveConfig(env, config, claimed);
   try {
-    await submitOpenAITask(env, batch, cfg, claimed, job.lease);
+    if (isHfmModel(cfg.model)) {
+      const requestId = await submitHfmTask(env, batch, cfg, claimed);
+      await run(
+        env.DB,
+        "UPDATE tasks SET request_id = ?, error = 'Generating on the Higgsfield account…', updated = ? WHERE id = ? AND lease = ? AND status = 'processing'",
+        requestId,
+        now(),
+        task.id,
+        job.lease,
+      );
+    } else await submitOpenAITask(env, batch, cfg, claimed, job.lease);
   } catch (e) {
     await settleFailedAttempt(env, batch, cfg, { ...task, request_id: `queue:${job.lease}` }, e);
   }
@@ -2764,6 +2996,98 @@ async function finalizeGoogleFlex(
       now(),
       task.id,
     );
+  }
+}
+
+/** The Higgsfield account queues the job; the finaliser polls for the image. */
+async function submitHfmTask(
+  env: Env,
+  batch: BatchRow,
+  config: Config,
+  task: TaskRow,
+): Promise<string> {
+  const { keys, roles, source } = await collectReferenceKeys(env, batch, config, task);
+  const edit = task.edit?.trim() ?? "";
+  const prompt = await promptFor(env, batch, config, task, source, edit, roles);
+  const imageUrls: string[] = [];
+  for (const k of keys) imageUrls.push(await signObjectUrl(env, k));
+  return submitHfmImage(env, {
+    model: config.model!,
+    prompt,
+    imageUrls,
+    aspectRatio: config.ratio,
+    size: config.size,
+    useCase:
+      config.mode === "6"
+        ? "edit"
+        : isFootwear(config.mode) && task.card === FLATLAY_CARD
+          ? "product"
+          : "portrait_fashion",
+  });
+}
+
+/** One status call covers every image of the batch that is on the Higgsfield account. */
+async function finalizeHfm(
+  env: Env,
+  batch: BatchRow,
+  config: Config,
+  tasks: TaskRow[],
+): Promise<void> {
+  let states = new Map<string, ImageJobState>();
+  try {
+    states = await hfmJobStates(
+      env,
+      tasks.map((t) => decodeHfmHandle(t.request_id!).jobId),
+    );
+  } catch (e) {
+    // Higgsfield did not answer: the next tick asks again; only the time limit below gives up.
+    console.error("[hfm] status", errorMessage(e).slice(0, 200));
+  }
+  for (const task of tasks) {
+    const { model, jobId } = decodeHfmHandle(task.request_id!);
+    // The model that made the image, which is not the batch's own while it stands in for Google.
+    const cfg = { ...config, model };
+    const status = states.get(jobId) ?? { state: "pending" as const };
+    if (status.state === "pending") {
+      if (now() - (task.leased_at ?? now()) > HFM_TIMEOUT_MS)
+        await failTask(
+          env,
+          task,
+          "Higgsfield did not finish in time. Retry this image.",
+          task.output,
+        );
+      continue;
+    }
+    if (status.state === "failed") {
+      if (
+        isContentPolicyError(status.message) &&
+        (await retryAfterRefusal(env, cfg, task, status.message))
+      )
+        continue;
+      if (status.retryable && task.attempts < MAX_AUTO_ATTEMPTS)
+        await requeue(env, task, status.message);
+      else await failTask(env, task, status.message, task.output);
+      continue;
+    }
+    const claimed = await run(
+      env.DB,
+      "UPDATE tasks SET status = 'finalizing', updated = ? WHERE id = ? AND status = 'processing' AND request_id = ?",
+      now(),
+      task.id,
+      task.request_id,
+    );
+    if (!claimed) continue;
+    try {
+      await storeResult(env, batch, cfg, task, status.url);
+    } catch (e) {
+      await run(
+        env.DB,
+        "UPDATE tasks SET status = 'processing', error = ?, updated = ? WHERE id = ? AND status = 'finalizing'",
+        errorMessage(e, "Could not store the result."),
+        now(),
+        task.id,
+      );
+    }
   }
 }
 

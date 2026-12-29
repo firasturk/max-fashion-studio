@@ -21,17 +21,21 @@ export function isCreditsDepleted(e: unknown): boolean {
 /** What the user has to do when a vendor's balance is empty. */
 export function creditsMessage(e: unknown): string {
   const detail = errorMessage(e);
-  const vendor = /google|gemini/i.test(detail)
-    ? "Google"
-    : /openai/i.test(detail)
-      ? "OpenAI"
-      : "The engine";
+  const vendor = /higgsfield/i.test(detail)
+    ? "Higgsfield"
+    : /google|gemini/i.test(detail)
+      ? "Google"
+      : /openai/i.test(detail)
+        ? "OpenAI"
+        : "The engine";
   const where =
     vendor === "Google"
       ? "Top up the prepaid balance in Google AI Studio (aistudio.google.com, Billing)"
       : vendor === "OpenAI"
         ? "Add credit at platform.openai.com (Billing)"
-        : "Top up the balance";
+        : vendor === "Higgsfield"
+          ? "Add credits at higgsfield.ai"
+          : "Top up the balance";
   return `${vendor}'s prepaid balance is empty, so nothing can be generated or written. ${where}, then resume the batch. Nothing was charged for the images that waited.`;
 }
 

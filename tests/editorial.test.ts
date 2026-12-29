@@ -8,8 +8,12 @@ import {
   parsePoseNotes,
   buildBriefWithGoogle,
   buildBriefWithOpenAI,
+  buildBriefWithClaude,
+  askVisionClaude,
+  CLAUDE_TEXT_MODEL,
   builderInstruction,
 } from "../server/editorial";
+import { ASSISTANT_MODEL } from "../server/assistant";
 import { buildEditorialPrompt } from "../shared/prompts";
 
 const req = {
@@ -305,5 +309,64 @@ describe("no prompt reference reads", () => {
     expect(overcast).not.toContain("fall none");
     expect(overcast.endsWith("meadow behind.")).toBe(true);
     expect(overcast).not.toContain("..");
+  });
+});
+
+describe("Claude standing in for the prompt writer", () => {
+  const claudeAnswer = (text: string, stop_reason = "end_turn") =>
+    new Response(
+      JSON.stringify({
+        id: "msg_1",
+        type: "message",
+        role: "assistant",
+        model: CLAUDE_TEXT_MODEL,
+        content: [{ type: "text", text }],
+        stop_reason,
+        usage: { input_tokens: 10, output_tokens: 10 },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+
+  it("runs on the model the Studio chat uses", () => {
+    expect(CLAUDE_TEXT_MODEL).toBe(ASSISTANT_MODEL);
+  });
+
+  it("sends the photo and the answer shape, and returns the same brief", async () => {
+    const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      expect(body.model).toBe(CLAUDE_TEXT_MODEL);
+      const content = body.messages[0].content;
+      expect(content[0]).toMatchObject({
+        type: "image",
+        source: { type: "base64", media_type: "image/jpeg" },
+      });
+      expect(content.at(-1).text).toContain("one JSON object only");
+      expect(content.at(-1).text).toContain('"faceMode"');
+      return claudeAnswer("```json\n" + JSON.stringify(brief) + "\n```");
+    });
+    const out = await buildBriefWithClaude("sk-ant-test", req, fetchMock as unknown as typeof fetch);
+    expect(out.pose).toBe("leaning on column");
+    expect(out.prompt).toBe(longPrompt);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not pass off a declined photo as an answer", async () => {
+    const fetchMock = vi.fn(async () => claudeAnswer("", "refusal"));
+    await expect(
+      askVisionClaude("sk-ant-test", "Read the crop.", [req.image], undefined, fetchMock as unknown as typeof fetch),
+    ).rejects.toThrow(/declined/);
+  });
+
+  it("refuses a photo Claude cannot take before sending anything", async () => {
+    const fetchMock = vi.fn();
+    const big = { bytes: new ArrayBuffer(4_000_000), mime: "image/png" };
+    await expect(
+      askVisionClaude("sk-ant-test", "Read the crop.", [big], undefined, fetchMock as unknown as typeof fetch),
+    ).rejects.toThrow(/cannot read this photo/);
+    const odd = { bytes: new ArrayBuffer(4), mime: "image/heic" };
+    await expect(
+      askVisionClaude("sk-ant-test", "Read the crop.", [odd], undefined, fetchMock as unknown as typeof fetch),
+    ).rejects.toThrow(/cannot read this photo/);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

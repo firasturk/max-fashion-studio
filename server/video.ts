@@ -159,7 +159,7 @@ interface RpcMessage {
 }
 
 /** One conversation with the MCP server: initialise once, then call tools. */
-class Mcp {
+export class Mcp {
   private session: string | null = null;
   private ready = false;
   private seq = 0;

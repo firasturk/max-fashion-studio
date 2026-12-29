@@ -14,6 +14,7 @@ import {
   DEFAULT_DIRECTION_RULES,
   type DirectionRule,
 } from "@shared/direction-rules";
+import Anthropic from "@anthropic-ai/sdk";
 import { StudioError } from "./errors";
 import type { ImageBytes } from "./openai";
 
@@ -638,6 +639,76 @@ async function buildBriefWithGoogleModel(
 ): Promise<EditorialBrief> {
   return parseBrief(
     await askVisionGoogle(key, builderInstruction(req), imageParts(req), SCHEMA, fetchImpl, model),
+  );
+}
+
+/** The Claude model that stands in for the prompt writer; the same one the Studio chat runs on. */
+export const CLAUDE_TEXT_MODEL = "claude-opus-5-5";
+const CLAUDE_IMAGE_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"] as const;
+type ClaudeImageType = (typeof CLAUDE_IMAGE_TYPES)[number];
+/** Claude takes images up to 5 MB once encoded, which is about 3.7 MB of file. */
+const CLAUDE_MAX_IMAGE_BYTES = 3_700_000;
+
+/**
+ * One vision call to Claude returning the model's JSON text. Used only when Google cannot answer
+ * (empty prepaid balance, refused region) and OpenAI is not there to stand in.
+ */
+export async function askVisionClaude(
+  key: string,
+  instruction: string,
+  images: ImageBytes[],
+  schema?: unknown,
+  fetchImpl: typeof fetch = fetch,
+): Promise<string> {
+  const blocks: Anthropic.ImageBlockParam[] = images.map((img) => {
+    const type = CLAUDE_IMAGE_TYPES.find((t) => t === img.mime);
+    if (!type || img.bytes.byteLength > CLAUDE_MAX_IMAGE_BYTES)
+      throw new StudioError("Prompt builder (Claude) cannot read this photo (format or size).", 502);
+    return {
+      type: "image",
+      source: { type: "base64", media_type: type as ClaudeImageType, data: toBase64(img.bytes) },
+    };
+  });
+  const shape = `\n\nAnswer with one JSON object only: no text before or after it and no code fences.${schema ? ` It must follow this JSON schema: ${JSON.stringify(schema)}` : ""}`;
+  const client = new Anthropic({ apiKey: key, maxRetries: 1, timeout: 120_000, fetch: fetchImpl });
+  let response: Anthropic.Message;
+  try {
+    response = await client.messages.create({
+      model: CLAUDE_TEXT_MODEL,
+      max_tokens: 16000,
+      output_config: { effort: "medium" },
+      messages: [{ role: "user", content: [...blocks, { type: "text", text: instruction + shape }] }],
+    });
+  } catch (e) {
+    if (e instanceof Anthropic.RateLimitError)
+      throw new StudioError(`Prompt builder (Claude) rate limited (429): ${e.message.slice(0, 200)}`, 429);
+    if (e instanceof Anthropic.APIError)
+      throw new StudioError(
+        `Prompt builder (Claude) failed (${e.status ?? "network"}): ${e.message.slice(0, 200)}`,
+        502,
+      );
+    throw e;
+  }
+  if (response.stop_reason === "refusal")
+    throw new StudioError("Prompt builder (Claude) declined this photo.", 502);
+  return response.content
+    .filter((b): b is Anthropic.TextBlock => b.type === "text")
+    .map((b) => b.text)
+    .join("")
+    .trim()
+    .replace(/^```(?:json)?/i, "")
+    .replace(/```$/, "")
+    .trim();
+}
+
+/** The editorial prompt written by Claude, in the same shape the other builders return. */
+export async function buildBriefWithClaude(
+  key: string,
+  req: EditorialRequest,
+  fetchImpl: typeof fetch = fetch,
+): Promise<EditorialBrief> {
+  return parseBrief(
+    await askVisionClaude(key, builderInstruction(req), imageParts(req), SCHEMA, fetchImpl),
   );
 }
 
