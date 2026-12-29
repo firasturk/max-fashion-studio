@@ -663,6 +663,19 @@ async function settleFailedAttempt(
   console.error(
     `[attempt failed] ${task.id} attempt=${task.attempts} ${e instanceof Error ? e.name : ""} ${message.slice(0, 300)}`,
   );
+  // The Higgsfield sign-in is gone: nothing is wrong with the image, so it stays queued and the
+  // batch waits for an admin to sign in again.
+  if (
+    isHfmModel(config.model) &&
+    e instanceof StudioError &&
+    e.status === 428 &&
+    !(await ownModelIsGoogle(env, batch, task))
+  ) {
+    await run(env.DB, "UPDATE tasks SET attempts = MAX(0, attempts - 1) WHERE id = ?", task.id);
+    await requeue(env, task, message);
+    await pauseBatch(env, batch.id, `${message} Then resume the batch.`);
+    return;
+  }
   // The Higgsfield account was standing in for an empty Google balance and could not take this
   // image (no credits, sign-in expired, an answer it did not expect, no prompt writer left): the
   // batch waits, as it did before there was a stand-in, and no image is failed over it.

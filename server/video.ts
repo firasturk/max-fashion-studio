@@ -10,6 +10,7 @@ import { StudioError, errorMessage } from "./errors";
 import { all, first, now, run, uuid } from "./db";
 import { deleteSetting, getSetting, setSetting } from "./settings";
 import { signObjectUrl } from "./signed";
+import { notify } from "./notify";
 import {
   VIDEO_MODEL,
   clipCredits,
@@ -37,6 +38,10 @@ interface Tokens {
 }
 
 const clientId = (env: Env) => env.HIGGSFIELD_CLIENT_ID || DEFAULT_CLIENT_ID;
+
+/** Higgsfield said the sign-in itself is no longer good (not a network hiccup). */
+class SignInRejected extends StudioError {}
+const SIGN_IN_EXPIRED = "The Higgsfield sign-in expired. Sign in again on the Video page.";
 
 function redirectUri(env: Env): string {
   if (!env.PUBLIC_BASE_URL) throw new StudioError("Server is missing PUBLIC_BASE_URL.", 503);
@@ -85,6 +90,7 @@ async function tokenRequest(env: Env, form: Record<string, string>): Promise<Tok
   }
   if (!r.ok || !d.access_token) {
     console.error("[video] token request failed", r.status, text.slice(0, 300));
+    if (d.error === "invalid_grant") throw new SignInRejected(SIGN_IN_EXPIRED, 428);
     throw new StudioError("Higgsfield did not accept the sign-in. Connect video again.", 428);
   }
   return {
@@ -142,10 +148,36 @@ async function accessToken(env: Env, force = false): Promise<string> {
     return t.access;
   } catch (e) {
     // Another invocation may have refreshed a moment ago and rotated the refresh token.
-    const again = await readTokens(env);
+    let again = await readTokens(env);
     if (again && again.access !== t.access && again.expires - now() > 60_000) return again.access;
+    if (!(e instanceof SignInRejected)) throw e;
+    // Or it is refreshing right now: give it a moment before calling the sign-in dead.
+    await new Promise((r) => setTimeout(r, 1500));
+    again = await readTokens(env);
+    if (again && again.refresh !== t.refresh && again.expires - now() > 60_000) return again.access;
+    // The stored sign-in is the one Higgsfield rejected: forget it, so the studio says "not
+    // connected" (the Video page offers the sign-in again) instead of failing at every use.
+    if (again && again.refresh === t.refresh) {
+      await deleteSetting(env, TOKENS_SETTING);
+      await notify(
+        env,
+        "Higgsfield sign-in expired",
+        "Video clips, the Higgsfield image models and the stand-in for an empty Google balance are off until an admin signs in again: Video page, Sign in to Higgsfield.",
+      ).catch((err) => console.error("[video] notify", errorMessage(err)));
+    }
     throw e;
   }
+}
+
+/**
+ * Keeps the sign-in fresh from the schedule: the access token is renewed shortly before it runs
+ * out, so the sign-in is never left unused long enough to lapse, and images submitted together
+ * never have to renew it at the same moment.
+ */
+export async function keepVideoSignIn(env: Env): Promise<void> {
+  const t = await readTokens(env);
+  if (!t?.refresh || t.expires - now() > 10 * 60_000) return;
+  await accessToken(env, true);
 }
 
 interface RpcMessage {

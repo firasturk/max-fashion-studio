@@ -16,7 +16,7 @@ import {
 import { LEARN_LAST_RUN, learnDue } from "./memory";
 import { connectInbox, driveCallback, driveInbox, ensureDriveApi, syncDrive } from "./drive";
 import { syncTracker } from "./tracker";
-import { advanceClips, videoCallback } from "./video";
+import { advanceClips, keepVideoSignIn, videoCallback } from "./video";
 import { libraryWork } from "./library";
 import { logEvent, pruneEvents } from "./events";
 import {
@@ -241,6 +241,7 @@ export default {
     // The Pinterest library: gather, look at new pictures, prepare skills from the good ones.
     ctx.waitUntil(libraryWork(env).catch((e) => console.error("[library]", errorMessage(e))));
     ctx.waitUntil(advanceClips(env, 8).catch((e) => console.error("[video]", errorMessage(e))));
+    ctx.waitUntil(keepVideoSignIn(env).catch((e) => console.error("[video]", errorMessage(e))));
     ctx.waitUntil(cleanupOldBatches(env).catch((e) => console.error("[cleanup]", e)));
     ctx.waitUntil(
       readPendingReferences(env).catch((e) => console.error("[refs]", errorMessage(e))),

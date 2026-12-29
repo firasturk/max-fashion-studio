@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../server/settings", () => ({
+vi.mock("../server/settings", async (original) => ({
+  ...(await original<typeof import("../server/settings")>()),
   getSetting: vi.fn(async (_env: unknown, key: string) =>
     key === "hf_tokens"
       ? JSON.stringify({ access: "token-1", refresh: null, expires: Date.now() + 3_600_000 })
@@ -204,5 +205,39 @@ describe("the Higgsfield conversation", () => {
     expect(calls[0].args.timeout_seconds).toBe(0);
     expect(states.get(JOB)).toEqual({ state: "done", url });
     expect(states.get(MEDIA[0])).toEqual({ state: "pending" });
+  });
+});
+
+describe("an expired Higgsfield sign-in", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is reported as a sign-in problem, not as a failed image", async () => {
+    const settings = await import("../server/settings");
+    vi.mocked(settings.getSetting).mockImplementation(async (_env, key) =>
+      key === "hf_tokens"
+        ? JSON.stringify({ access: "old", refresh: "dead", expires: Date.now() - 1000 })
+        : null,
+    );
+    vi.mocked(settings.deleteSetting).mockClear();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL | Request) => {
+        // Only the token endpoint may be reached: nothing is submitted without a sign-in.
+        expect(String(url)).toContain("/oauth2/token");
+        return new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 });
+      }),
+    );
+    const failure = (await submitHfmImage({} as Env, {
+      model: HFM_SEEDREAM,
+      prompt: "p",
+      imageUrls: ["https://studio.test/api/public/object?k=a"],
+      aspectRatio: "3:4",
+      size: "2K",
+      useCase: "portrait_fashion",
+    }).catch((e: unknown) => e)) as StudioError;
+    expect(failure.status).toBe(428);
+    expect(failure.message).toMatch(/Sign in again on the Video page/);
+    // The dead sign-in is forgotten, so the studio shows "not connected" and offers the sign-in.
+    expect(settings.deleteSetting).toHaveBeenCalledWith(expect.anything(), "hf_tokens");
   });
 });
