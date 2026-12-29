@@ -208,10 +208,95 @@ describe("the Higgsfield conversation", () => {
   });
 });
 
-describe("an expired Higgsfield sign-in", () => {
+/** A database that only knows the renewal lock: one claim at a time, as the real statement does. */
+function lockDb() {
+  let held = 0;
+  return {
+    prepare: (sql: string) => ({
+      bind: (...params: unknown[]) => ({
+        run: async () => {
+          if (sql.startsWith("INSERT INTO settings")) {
+            const [, t, stale] = params as [string, number, number];
+            if (held >= stale) return { meta: { changes: 0 } };
+            held = t;
+            return { meta: { changes: 1 } };
+          }
+          held = 0;
+          return { meta: { changes: 1 } };
+        },
+      }),
+    }),
+  };
+}
+
+describe("the Higgsfield sign-in", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("is reported as a sign-in problem, not as a failed image", async () => {
+  const job = {
+    model: HFM_SEEDREAM,
+    prompt: "p",
+    imageUrls: ["https://studio.test/api/public/object?k=a"],
+    aspectRatio: "3:4",
+    size: "2K",
+    useCase: "portrait_fashion",
+  };
+
+  it("is renewed once when several images need it in the same moment", async () => {
+    const settings = await import("../server/settings");
+    let stored = JSON.stringify({ access: "old", refresh: "r1", expires: Date.now() - 1000 });
+    vi.mocked(settings.getSetting).mockImplementation(async (_env, key) =>
+      key === "hf_tokens" ? stored : null,
+    );
+    vi.mocked(settings.setSetting).mockImplementation(async (_env, key, value) => {
+      if (key === "hf_tokens") stored = value;
+    });
+    const renewals: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        if (String(url).includes("/oauth2/token")) {
+          const used = new URLSearchParams(String(init?.body)).get("refresh_token") ?? "";
+          renewals.push(used);
+          await new Promise((r) => setTimeout(r, 50));
+          // A refresh token works once; a second use cancels the sign-in on Higgsfield's side.
+          if (used !== "r1" || renewals.length > 1)
+            return new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 });
+          return new Response(
+            JSON.stringify({ access_token: "new", refresh_token: "r2", expires_in: 3600 }),
+          );
+        }
+        expect((init?.headers as Record<string, string>).Authorization).toBe("Bearer new");
+        const body = JSON.parse(String(init?.body)) as {
+          id?: number;
+          method: string;
+          params?: { name: string };
+        };
+        const result =
+          body.method !== "tools/call"
+            ? {}
+            : {
+                structuredContent:
+                  body.params!.name === "media_import_url"
+                    ? { media_id: MEDIA[0] }
+                    : { jobs: [{ index: 0, job_id: JOB, status: "pending" }] },
+              };
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result }), {
+          headers: { "content-type": "application/json" },
+        });
+      }),
+    );
+    const env = { DB: lockDb() } as unknown as Env;
+    const handles = await Promise.all([
+      submitHfmImage(env, job),
+      submitHfmImage(env, job),
+      submitHfmImage(env, job),
+    ]);
+    expect(handles).toHaveLength(3);
+    expect(renewals).toEqual(["r1"]);
+    expect(JSON.parse(stored).refresh).toBe("r2");
+  });
+
+  it("is forgotten when Higgsfield rejects it for good, and nothing is submitted", async () => {
     const settings = await import("../server/settings");
     vi.mocked(settings.getSetting).mockImplementation(async (_env, key) =>
       key === "hf_tokens"
@@ -227,17 +312,11 @@ describe("an expired Higgsfield sign-in", () => {
         return new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 });
       }),
     );
-    const failure = (await submitHfmImage({} as Env, {
-      model: HFM_SEEDREAM,
-      prompt: "p",
-      imageUrls: ["https://studio.test/api/public/object?k=a"],
-      aspectRatio: "3:4",
-      size: "2K",
-      useCase: "portrait_fashion",
-    }).catch((e: unknown) => e)) as StudioError;
+    const env = { DB: lockDb() } as unknown as Env;
+    const failure = (await submitHfmImage(env, job).catch((e: unknown) => e)) as StudioError;
     expect(failure.status).toBe(428);
     expect(failure.message).toMatch(/Sign in again on the Video page/);
-    // The dead sign-in is forgotten, so the studio shows "not connected" and offers the sign-in.
+    // The studio then shows "not connected" and offers the sign-in again.
     expect(settings.deleteSetting).toHaveBeenCalledWith(expect.anything(), "hf_tokens");
   });
 });

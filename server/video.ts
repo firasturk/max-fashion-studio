@@ -130,42 +130,77 @@ export async function videoConnected(env: Env): Promise<boolean> {
   return !!(await readTokens(env));
 }
 
+const REFRESH_LOCK = "hf_refresh_lock";
+const REFRESH_LOCK_MS = 20_000;
+
+/**
+ * Only one invocation may renew the sign-in at a time. Higgsfield hands out a new refresh token
+ * with every renewal and treats a second use of the old one as theft: it then cancels the whole
+ * sign-in. Two images renewing in the same second did exactly that.
+ */
+async function claimRefresh(env: Env): Promise<boolean> {
+  const t = now();
+  return !!(await run(
+    env.DB,
+    "INSERT INTO settings (key, value, updated) VALUES (?, '1', ?) ON CONFLICT(key) DO UPDATE SET updated = excluded.updated WHERE settings.updated < ?",
+    REFRESH_LOCK,
+    t,
+    t - REFRESH_LOCK_MS,
+  ));
+}
+
+async function releaseRefresh(env: Env): Promise<void> {
+  await run(env.DB, "UPDATE settings SET updated = 0 WHERE key = ?", REFRESH_LOCK);
+}
+
 async function accessToken(env: Env, force = false): Promise<string> {
-  let t = await readTokens(env);
+  const t = await readTokens(env);
   if (!t) throw new StudioError("Video is not connected. Connect Higgsfield on the Video page.", 428);
   if (!force && t.expires - now() > 60_000) return t.access;
   if (!t.refresh) {
     if (!force) return t.access;
     throw new StudioError("Higgsfield sign-in expired. Connect video again.", 428);
   }
+  if (!(await claimRefresh(env))) {
+    // Someone else is renewing right now: wait for their result instead of spending the same
+    // refresh token a second time.
+    for (let i = 0; i < 12; i++) {
+      await new Promise((r) => setTimeout(r, 500));
+      const again = await readTokens(env);
+      if (!again) break;
+      if (again.access !== t.access && again.expires - now() > 60_000) return again.access;
+    }
+    if (!(await readTokens(env)))
+      throw new StudioError(SIGN_IN_EXPIRED, 428);
+    throw new StudioError("Higgsfield is renewing the sign-in (503). Trying again shortly.", 503);
+  }
   try {
-    t = await tokenRequest(env, {
-      grant_type: "refresh_token",
-      refresh_token: t.refresh,
-      resource: MCP_URL,
-    });
-    await setSetting(env, TOKENS_SETTING, JSON.stringify(t));
-    return t.access;
-  } catch (e) {
-    // Another invocation may have refreshed a moment ago and rotated the refresh token.
-    let again = await readTokens(env);
-    if (again && again.access !== t.access && again.expires - now() > 60_000) return again.access;
-    if (!(e instanceof SignInRejected)) throw e;
-    // Or it is refreshing right now: give it a moment before calling the sign-in dead.
-    await new Promise((r) => setTimeout(r, 1500));
-    again = await readTokens(env);
-    if (again && again.refresh !== t.refresh && again.expires - now() > 60_000) return again.access;
-    // The stored sign-in is the one Higgsfield rejected: forget it, so the studio says "not
-    // connected" (the Video page offers the sign-in again) instead of failing at every use.
-    if (again && again.refresh === t.refresh) {
+    // The winner of an earlier round may have finished between our read and our claim.
+    const current = await readTokens(env);
+    if (!current?.refresh) throw new StudioError(SIGN_IN_EXPIRED, 428);
+    if (current.access !== t.access && current.expires - now() > 60_000) return current.access;
+    try {
+      const fresh = await tokenRequest(env, {
+        grant_type: "refresh_token",
+        refresh_token: current.refresh,
+        resource: MCP_URL,
+      });
+      await setSetting(env, TOKENS_SETTING, JSON.stringify(fresh));
+      return fresh.access;
+    } catch (e) {
+      if (!(e instanceof SignInRejected)) throw e;
+      // Higgsfield rejected the stored sign-in for good: forget it, so the studio says "not
+      // connected" (the Video page offers the sign-in again) instead of failing at every use.
       await deleteSetting(env, TOKENS_SETTING);
       await notify(
         env,
         "Higgsfield sign-in expired",
         "Video clips, the Higgsfield image models and the stand-in for an empty Google balance are off until an admin signs in again: Video page, Sign in to Higgsfield.",
       ).catch((err) => console.error("[video] notify", errorMessage(err)));
+      throw e;
     }
-    throw e;
+  } finally {
+    await releaseRefresh(env).catch(() => {});
   }
 }
 
