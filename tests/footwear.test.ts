@@ -18,18 +18,23 @@ import {
   footResultName,
   footScenes,
   matchInstruction,
+  matchShoesEdit,
   needsMatch,
   parseFootRead,
   parseMatch,
+  parseShoeRead,
   parseShoeSort,
   pickSpread,
+  shoeCrop,
   shoeRoles,
   type FootPicks,
 } from "../shared/footwear";
 import { sanitizeChildPrompt, sanitizePrompt } from "../shared/safety";
 import { estimateCost } from "../shared/pricing";
 import { FOOT_CATEGORIES } from "../server/collections";
-import { finish } from "../server/review";
+import { finish, reviewWithGoogle, reviewWithOpenAI } from "../server/review";
+import { closerPhoto, isTurned } from "../server/shoes";
+import type { Env } from "../server/env";
 
 const CAT = "c1234abcd";
 const config: Config = { ...DEFAULT_CONFIG, mode: "11", input: "flatlay", footCategory: CAT };
@@ -297,5 +302,207 @@ describe("footwear review", () => {
     };
     expect(finish(q, "shoes").centered).toBe(true);
     expect(finish(q, "garment").centered).toBe(false);
+  });
+});
+
+describe("shoe details", () => {
+  const answer = {
+    shape: "low trainer",
+    upper: "ribbed knit with curves over the toe. No overlay.",
+    sole: "thick, body of moulded waves",
+    colours: "nude and burgundy",
+    logos: "round print 'max' on the insole",
+    box: [300, 200, 700, 800],
+  };
+  const read = parseShoeRead(JSON.stringify(answer))!;
+
+  it("lists every part in words that no filter removes", () => {
+    expect(read.text).toContain("Upper: ribbed knit with wave over the toe; No overlay.");
+    expect(read.text).toContain("Colours: beige and burgundy.");
+    expect(sanitizeChildPrompt(read.text)).toBe(read.text);
+    expect(sanitizePrompt(read.text)).toBe(read.text);
+    for (const card of [1, 2]) {
+      const p = buildFootwearPrompt({ card, photos: 3, details: read.text });
+      expect(p).toContain(read.text);
+      expect(p).toContain("LOGO AND LETTERING");
+      expect(p).toContain("are other products");
+    }
+    expect(buildFootwearPrompt({ card: 1, photos: 3 })).not.toContain("SHOE DETAILS");
+    expect(parseShoeRead("no")).toBeNull();
+    expect(parseShoeRead(JSON.stringify({ sole: "flat", box: [9, 9, 1, 1] }))!.box).toBeNull();
+  });
+
+  it("cuts with room around the shoes, and only when it helps", () => {
+    expect(shoeCrop(read.box)).toEqual([260, 140, 740, 860]);
+    expect(shoeCrop([0, 0, 950, 950])).toBeNull();
+    expect(shoeCrop([10, 10, 50, 50])).toBeNull();
+    expect(shoeCrop(null)).toBeNull();
+  });
+
+  it("corrects the shoes with what the review found", () => {
+    const edit = matchShoesEdit(["sole: flatter.", "logo: another brand"]);
+    expect(edit).toContain("Correct this mistake: sole: flatter.");
+    const p = buildFootwearPrompt({ card: 1, photos: 2, edit, revision: true });
+    expect(p).toContain(edit);
+    expect(matchShoesEdit()).not.toContain("Correct this");
+  });
+});
+
+/** A stored photo is its size as text, so the test can follow what was cut from it. */
+function fakeEnv(files: Record<string, string>, trims = true) {
+  const enc = new TextEncoder();
+  const store = new Map(
+    Object.entries(files).map(([k, v]) => [k, enc.encode(v).buffer as ArrayBuffer]),
+  );
+  const text = async (b: BodyInit) => new Response(b).text();
+  const size = (t: string) => {
+    const [width, height] = t.split("x").map(Number);
+    if (!width || !height) throw new Error("not an image");
+    return { width, height };
+  };
+  const env = {
+    BUCKET: {
+      head: async (k: string) => store.get(k) ?? null,
+      get: async (k: string) =>
+        store.has(k) ? { arrayBuffer: async () => store.get(k)!.slice(0) } : null,
+      put: async (k: string, v: ArrayBuffer) => void store.set(k, v),
+    },
+    PHOTOS: {
+      info: async (b: ReadableStream) => ({ format: "x", fileSize: 1, ...size(await text(b)) }),
+      input: (b: ReadableStream) => {
+        const steps: { trim?: { width: number; height: number }; width?: number }[] = [];
+        const t = {
+          transform: (s: (typeof steps)[0]) => (steps.push(s), t),
+          output: async () => {
+            let now = size(await text(b));
+            for (const s of steps) {
+              if (s.trim && trims) now = { width: s.trim.width, height: s.trim.height };
+              const by = s.width ? Math.min(1, s.width / Math.max(now.width, now.height)) : 1;
+              now = { width: Math.round(now.width * by), height: Math.round(now.height * by) };
+            }
+            return { response: () => new Response(`${now.width}x${now.height}`) };
+          },
+        };
+        return t;
+      },
+    },
+  } as unknown as Env;
+  return { env, read: async (k: string) => text(store.get(k)!) };
+}
+
+describe("closer main photo", () => {
+  const photo = { id: "s", key: "o/b/1", reference_key: "o/b/1-ref", mime: "image/jpeg" };
+  const box = [300, 200, 700, 800];
+  it("cuts from the original when it lies the same way", async () => {
+    const { env, read } = fakeEnv({ "o/b/1": "4000x3000", "o/b/1-ref": "1600x1200" });
+    const key = await closerPhoto(env, photo, box);
+    expect(key).toBe("o/b/1.shoes-260-140-740-860.jpg");
+    // 2880 x 1440 of the original, instead of 1152 x 576 of the reference.
+    expect(await read(key)).toBe("1600x800");
+  });
+  it("uses the reference when the original is turned or cannot be read", async () => {
+    for (const original of ["3000x4000", "heic"]) {
+      const { env, read } = fakeEnv({ "o/b/1": original, "o/b/1-ref": "1600x1200" });
+      expect(await read(await closerPhoto(env, photo, box))).toBe("1152x576");
+    }
+  });
+  it("keeps the whole photo when nothing was cut", async () => {
+    const { env } = fakeEnv({ "o/b/1": "4000x3000", "o/b/1-ref": "1600x1200" }, false);
+    expect(await closerPhoto(env, photo, box)).toBe("o/b/1-ref");
+    expect(await closerPhoto(env, photo, null)).toBe("o/b/1-ref");
+    expect(await closerPhoto({ ...env, PHOTOS: undefined }, photo, box)).toBe("o/b/1-ref");
+  });
+  it("reads how a camera turned a photo", () => {
+    const jpeg = (turn: number) =>
+      new Uint8Array([
+        0xff,
+        0xd8,
+        0xff,
+        0xe1,
+        0,
+        34,
+        0x45,
+        0x78,
+        0x69,
+        0x66,
+        0,
+        0,
+        0x49,
+        0x49,
+        0x2a,
+        0,
+        8,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0x12,
+        0x01,
+        3,
+        0,
+        1,
+        0,
+        0,
+        0,
+        turn,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0xff,
+        0xda,
+        0,
+        2,
+      ]).buffer;
+    expect(isTurned(jpeg(6))).toBe(true);
+    expect(isTurned(jpeg(1))).toBe(false);
+    expect(isTurned(new Uint8Array([0x89, 0x50, 0x4e, 0x47]).buffer)).toBe(false);
+  });
+});
+
+describe("shoe review", () => {
+  const q = {
+    found: false,
+    count: 0,
+    box: [0, 0, 0, 0],
+    productConcern: false,
+    sameFace: true,
+    notes: "ok",
+  };
+  it("flags every difference and always names a wrong logo", () => {
+    const a = finish({ ...q, logoWrong: true, differences: ["sole: flatter"] }, "shoes");
+    expect(a.productConcern).toBe(true);
+    expect(a.notes).toBe("logo: not the one in the product photos; sole: flatter.");
+    expect(a).not.toHaveProperty("logoWrong");
+    const b = finish({ ...q, logoWrong: false, differences: [] }, "shoes-worn");
+    expect([b.productConcern, b.notes]).toEqual([false, "ok"]);
+  });
+  it("compares the result with every photo of the pair", async () => {
+    const image = (n: number) => ({ bytes: new Uint8Array([n]).buffer, mime: "image/png" });
+    const job = {
+      originals: [image(1), image(2), image(3)],
+      result: image(4),
+      subject: "shoes" as const,
+      details: "Sole: thick.",
+    };
+    const sent: string[] = [];
+    const reply = JSON.stringify({ ...q, logoWrong: false, differences: ["heel: lower"] });
+    const f = (async (_u: string, init: RequestInit) => {
+      sent.push(String(init.body));
+      return Response.json({ output_text: reply, choices: [{ message: { content: reply } }] });
+    }) as unknown as typeof fetch;
+    for (const qa of [await reviewWithGoogle("k", job, f), await reviewWithOpenAI("k", job, f)])
+      expect(qa.differences).toEqual(["heel: lower"]);
+    for (const body of sent) {
+      expect(body).toContain("Images 1 to 3: product photos");
+      expect(body).toContain("Image 4: the result");
+      expect(body).toContain("Sole: thick.");
+      expect(body.match(/AQ==|Ag==|Aw==|BA==/g)).toEqual(["AQ==", "Ag==", "Aw==", "BA=="]);
+    }
+    expect(sent[1]).toContain('"detail":"high"');
   });
 });

@@ -4,12 +4,13 @@ import { all, now, run } from "./db";
 import { StudioError } from "./errors";
 import { FOOT_CATEGORIES, listCollections } from "./collections";
 import { askVision } from "./engine";
-import type { ImageBytes } from "./openai";
+import { photosKey, readShoe, shoeBytes } from "./shoes";
 import type { Config } from "@shared/config";
 import { outfitKey } from "@shared/baby";
 import {
   FOOT_OLD_BACKGROUNDS,
   MATCH_SCHEMA,
+  MAX_EXTRA_ANGLES,
   changedCards,
   footBackgrounds,
   footOutfits,
@@ -24,7 +25,7 @@ import {
 
 /** Shoes looked at in one request; the page asks again until all are done. */
 const AT_ONCE = 4;
-/** Photos of one shoe the matcher looks at. */
+/** Photos of one shoe that are enough to choose an outfit. */
 const PHOTOS = 3;
 
 interface ShoeRow {
@@ -174,28 +175,27 @@ export async function matchShoes(
   const answers = await Promise.all(
     jobs.map(async (j) => {
       const key = outfitKey(j.shoe.name, "product");
-      const photos: ImageBytes[] = [];
-      for (const s of [
+      const photos = [
         j.shoe,
-        ...rows.filter((r) => r.role === "part" && outfitKey(r.name, "product") === key),
-      ].slice(0, PHOTOS)) {
-        const obj =
-          (await env.BUCKET.get(s.reference_key || s.key)) ?? (await env.BUCKET.get(s.key));
-        if (!obj) throw new StudioError("Original unavailable.", 404);
-        photos.push({
-          bytes: await obj.arrayBuffer(),
-          mime: obj.httpMetadata?.contentType || s.mime,
-        });
-      }
+        ...rows
+          .filter((r) => r.role === "part" && outfitKey(r.name, "product") === key)
+          .slice(0, MAX_EXTRA_ANGLES),
+      ];
+      const images = await Promise.all(photos.map((s) => shoeBytes(env, s)));
       const lists = {
         outfits: j.outfits.notes,
         scenes: j.scenes.notes,
         backgrounds: j.backgrounds.notes,
       };
-      const text = await askVision(env, matchInstruction(lists), photos, MATCH_SCHEMA);
+      const of = photosKey(photos);
+      const known = parsePicks(j.shoe.picks)?.read;
+      const [text, read] = await Promise.all([
+        askVision(env, matchInstruction(lists), images.slice(0, PHOTOS), MATCH_SCHEMA),
+        known?.of === of ? known : readShoe(env, of, images),
+      ]);
       const answer = parseMatch(text, lists);
       if (!answer) throw new StudioError("The match could not be read. Try again.", 502);
-      return answer;
+      return { ...answer, read };
     }),
   );
   // Chosen one after the other, so shoes matched together do not all get the same outfit.
@@ -217,6 +217,7 @@ export async function matchShoes(
       shoe: a.shoe,
       // The reason was written for the first choice.
       reason: "",
+      ...(a.read ? { read: a.read } : {}),
     };
     if (next.outfit === j.outfits.ids[a.outfits[0]]) next.reason = a.reason;
     for (const id of [next.outfit, next.scene, next.bg]) count(id);

@@ -230,6 +230,112 @@ export function shoeRoles(sort: ShoeSort, total: number): SourceRole[] {
   );
 }
 
+/* ───────────── What the photos of a pair show ───────────── */
+
+/** Read once from all photos of a pair; both images and the review follow it. */
+export interface ShoeRead {
+  /** The photos it was read from. */
+  of: string;
+  /** One sentence per part of the shoe. */
+  text: string;
+  /** The pair in the main photo, [top, left, bottom, right] in 0 to 1000. */
+  box: number[] | null;
+}
+
+const SHOE_PARTS: Record<string, string> = {
+  shape: "the overall shape of the shoe, seen from the side and from the front",
+  upper: "the material, its texture or knit pattern, and every panel or overlay",
+  toe: "the shape and texture of the toe, and any seam or cap on it",
+  closure: "laces, straps, elastic, buckles or slip-on, with their colour and how they run",
+  heel: "the height and shape of the heel and the collar, and any pull loop",
+  lining: "the lining and the insole, with colours",
+  sole: "thickness, side profile, grooves or waves, tread and colour",
+  colours: "every colour and the part it is on",
+  logos:
+    "every logo, symbol, print and lettering: the exact readable letters in quotes, otherwise the words 'unreadable mark', with its shape, colour, size and exact place on the shoe",
+};
+
+export const SHOE_READ_SCHEMA = {
+  type: "object",
+  properties: {
+    ...Object.fromEntries(Object.keys(SHOE_PARTS).map((k) => [k, { type: "string" }])),
+    box: { type: "array", items: { type: "number" } },
+  },
+  required: [...Object.keys(SHOE_PARTS), "box"],
+};
+
+export const SHOE_READ_INSTRUCTION = `The attached images are product photos of ONE pair of shoes. Image 1 is the main photo, the others show details of the same pair. Write down exactly how the shoes look, so that someone who cannot see them could tell a wrong copy from the real pair. Only state what is visible: never guess, never compare with a known shoe, and never name a brand unless its letters can be read on the shoe. When a part has nothing, such as no pull loop, no overlay or no logo, say so. Ignore tags, boxes, paper filling and the background. Answer with JSON only, each value one short concrete phrase. ${Object.entries(
+  SHOE_PARTS,
+)
+  .map(([k, v]) => `${k}: ${v}.`)
+  .join(
+    " ",
+  )} box: [top, left, bottom, right] around all the shoes in image 1, as numbers from 0 to 1000. Keys: ${Object.keys(SHOE_PARTS).join(", ")}, box.`;
+
+/** Shoe words that the wording filters take for words about a person. */
+const SHOE_WORDS: [RegExp, string][] = [
+  [/\bcurves?\b/gi, "wave"],
+  [/\bcurvy\b/gi, "wavy"],
+  [/\bneck\b/gi, "collar"],
+  [/\bskin\b/gi, "leather"],
+  [/\b(nude|flesh)\b/gi, "beige"],
+  [/\bbody\b/gi, "upper"],
+  [/\bfigure\b/gi, "shape"],
+  [/\bproportions?\b/gi, "dimensions"],
+  [/\bshoulders?\b/gi, "edge"],
+  [/\bcheeks?\b/gi, "side"],
+  [/\bsheer\b/gi, "thin"],
+  [/\bbare\b/gi, "plain"],
+];
+
+export function parseShoeRead(text: string): Omit<ShoeRead, "of"> | null {
+  const d = parseJson(text);
+  if (!d) return null;
+  const read = Object.keys(SHOE_PARTS)
+    .filter((k) => sentence(d[k]))
+    .map((k) => `${k[0].toUpperCase()}${k.slice(1)}: ${sentence(d[k]).slice(0, 400)}.`)
+    .join(" ");
+  if (!read) return null;
+  const box = Array.isArray(d.box) ? d.box.map(Number) : [];
+  const ok =
+    box.length === 4 &&
+    box.every((n) => Number.isFinite(n) && n >= 0 && n <= 1000) &&
+    box[0] < box[2] &&
+    box[1] < box[3];
+  return {
+    text: SHOE_WORDS.reduce((t, [from, to]) => t.replace(from, to), read),
+    box: ok ? box.map(Math.round) : null,
+  };
+}
+
+/** The part of the main photo to cut out, with room around the shoes. Null when it is not worth it. */
+export function shoeCrop(box: number[] | null): number[] | null {
+  if (!box) return null;
+  const [top, left, bottom, right] = box;
+  // A box this small is more likely a mistake than a pair of shoes.
+  if (bottom - top < 80 || right - left < 80) return null;
+  const y = (bottom - top) * 0.1;
+  const x = (right - left) * 0.1;
+  const crop = [
+    Math.max(0, top - y),
+    Math.max(0, left - x),
+    Math.min(1000, bottom + y),
+    Math.min(1000, right + x),
+  ].map(Math.round);
+  return (crop[2] - crop[0]) * (crop[3] - crop[1]) > 800_000 ? null : crop;
+}
+
+/** The instruction of the "Match original shoes" button, with what the review found. */
+export function matchShoesEdit(differences: string[] = []): string {
+  const found = differences.map(sentence).filter(Boolean);
+  return [
+    "Replace the shoes in the existing result with the exact shoes of the product photos.",
+    "The shoes in the existing result are wrong: never copy their design, logo or lettering.",
+    ...found.map((d) => `Correct this mistake: ${d}.`),
+    "Keep everything else in the existing result as it is: the background, the light, the position and direction of the shoes, and any person and clothes.",
+  ].join(" ");
+}
+
 /* ───────────── Matching ───────────── */
 
 /** What goes with one shoe, stored with its first photo. A null reference was deleted since. */
@@ -243,6 +349,7 @@ export interface FootPicks {
   /** What the shoe is, and why the outfit suits it. */
   shoe: string;
   reason: string;
+  read?: ShoeRead;
 }
 
 export function parsePicks(json: string | null | undefined): FootPicks | null {
@@ -295,7 +402,7 @@ export function matchInstruction(lists: MatchLists): string {
     "outfits: the numbers of up to 5 outfits that suit the shoes best, best first. Judge type and occasion, style, colours and season, and who the shoes are for. Never choose an outfit whose hem would hide the shoes unless every outfit does.",
     "scenes: the numbers of up to 5 model scenes that suit the shoes and the first outfit best, best first. The shoes must be clearly visible in the pose.",
     "backgrounds: the numbers of up to 5 flat lay backgrounds that suit the shoes best, best first; the shoes must stand out from the surface.",
-    "shoe: what the shoes are, in one short phrase with type, colours, material and closure. reason: why the first outfit suits the shoes, in one short simple sentence without numbers.",
+    "shoe: what the shoes are, in one short phrase with type, colours, material and closure, without a brand name. reason: why the first outfit suits the shoes, in one short simple sentence without numbers.",
     list("OUTFITS", lists.outfits),
     list("MODEL SCENES", lists.scenes),
     list("FLAT LAY BACKGROUNDS", lists.backgrounds),
@@ -357,6 +464,8 @@ export interface FootPromptInput {
   /** How many photos of the shoe are attached, first in the list. */
   photos: number;
   shoe?: string;
+  /** What was read from the photos of the shoe, part by part. */
+  details?: string;
   /** What was read from the references. */
   background?: string;
   outfit?: string;
@@ -371,7 +480,7 @@ const LOCK =
   "FOOTWEAR IDENTITY LOCK (overrides everything else): the product photos are the single source of truth for the footwear. Any deviation is a failure; if unsure, copy the product photos exactly.";
 
 const AVOID_SHOE =
-  "redesigned footwear, altered strap layout, different sole, different heel height, recoloured footwear, changed material, added embellishments, missing details, distorted shoe shape, extra straps, wrong branding, blurry footwear, added text, watermark, white border";
+  "redesigned footwear, altered strap layout, different sole, different heel height, recoloured footwear, changed material, added embellishments, missing details, distorted shoe shape, extra straps, added panels, added overlays, added pull loops, wrong branding, the logo of another brand, invented lettering, blurry footwear, added text, watermark, white border";
 
 /**
  * The fixed sentences avoid every word the child wording filter removes (see the test), because the
@@ -386,6 +495,13 @@ export function buildFootwearPrompt(p: FootPromptInput): string {
   const extra = clean(p.extra);
   const edit = clean(p.edit);
   const footwear = `FOOTWEAR (hero product, hard constraint): ${shoes} ${several ? "are product photos of one pair of shoes" : "is the product photo of the shoes"}. Reproduce this footwear identically: the same shape, silhouette, relative dimensions, colourway, material and surface texture, strap layout and weave, stitching, sole profile and colour, insole, hardware and branding.${several ? ` Image 1 is the main photo: it sets the shape, the relative dimensions and the colours of the pair. ${p.photos > 2 ? `Images 2 to ${p.photos} show` : "Image 2 shows"} the same shoes in more detail: copy the exact sole, stitching, material, closure and logo from there instead of guessing them, and never copy the crop, the viewpoint or the number of shoes of a detail photo.` : ""} The background of the product photos, tags, boxes and paper filling are not part of the product.${shoe ? ` The product: ${shoe}` : ""}`;
+  const details = clean(p.details);
+  const reads = [
+    details &&
+      `SHOE DETAILS (facts read from the product photos; every one of them must be visible in the result where that part of the shoe is seen): ${details}`,
+    "NOTHING ADDED: never add a panel, overlay, seam, pull loop, stripe or texture that the product photos do not show, and never make the sole, the heel or the material simpler or plainer than they are.",
+    "LOGO AND LETTERING: copy only the marks that the product photos show, with the same letters, shape, colour, size and place. When a mark cannot be read, or its place is not shown in any product photo, leave that surface plain. Never use the logo, symbol, lettering or typical design of any other shoe brand, and never invent one.",
+  ];
   const closing = [
     extra && `EXTRA REQUEST: ${extra}`,
     edit &&
@@ -398,7 +514,8 @@ export function buildFootwearPrompt(p: FootPromptInput): string {
       ? [
           `Photorealistic lifestyle product photograph for a footwear retailer: one pair of shoes, left and right, exactly the footwear from ${shoes}. Nobody is in the picture.`,
           footwear,
-          `BACKGROUND: image ${next} sets the photograph. Follow it closely for the setting, the surface and its texture, the architecture, the light, the shadows, the colour mood and the camera height and angle. Any product, shoe, person or text in image ${next} is left out.`,
+          ...reads,
+          `BACKGROUND: image ${next} sets the photograph. Follow it closely for the setting, the surface and its texture, the architecture, the light, the shadows, the colour mood and the camera height and angle. Any product, shoe, person or text in image ${next} is left out. Shoes in image ${next} are other products: never copy their design, sole, material or logo.`,
           clean(p.background) &&
             `BACKGROUND READ (facts taken from image ${next}): ${clean(p.background)}`,
           `ARRANGEMENT: place the pair anew so that it belongs in this setting, resting naturally on the surface. When a product lies or stands in image ${next}, the pair takes its place, position and direction. Otherwise the shoes are neatly side by side, one slightly ahead of the other to create depth, seen from a high three-quarter angle. Only the position and the direction of the shoes change, never the shoes themselves. Turn them no further than the product photos show, so that no unseen side has to be invented.`,
@@ -410,10 +527,11 @@ export function buildFootwearPrompt(p: FootPromptInput): string {
       : [
           `Photorealistic lower-half photograph of a model wearing BOTH the exact footwear from ${shoes} on the feet and the exact outfit from image ${next}.`,
           footwear,
+          ...reads,
           "The shoes are on the feet at the correct scale and perspective, with a realistic fit: left shoe on the left foot, right shoe on the right foot.",
           `OUTFIT (hard constraint): image ${next} shows the outfit, worn or laid flat. Reproduce it faithfully: the same garment types, cut, length, fabric, colours, belt and details. Take only the clothes from image ${next}: never its shoes, its face, its person or its background.`,
           clean(p.outfit) && `OUTFIT READ (facts taken from image ${next}): ${clean(p.outfit)}`,
-          `SCENE AND POSE: image ${next + 1} sets both the background and the pose. Follow it closely for the place, the ground, the light, the shadows, the colour mood, and the way the legs and feet are placed and turned. Never take clothes, shoes, a face or a person from image ${next + 1}. Only when a shoe would be hidden, move the foot just enough to show it.`,
+          `SCENE AND POSE: image ${next + 1} sets both the background and the pose. Follow it closely for the place, the ground, the light, the shadows, the colour mood, and the way the legs and feet are placed and turned. Never take clothes, shoes, a face or a person from image ${next + 1}. Shoes in image ${next} or image ${next + 1} are other products: never copy their design, sole, material or logo. Only when a shoe would be hidden, move the foot just enough to show it.`,
           clean(p.scene) && `SCENE READ (facts taken from image ${next + 1}): ${clean(p.scene)}`,
           "MODEL: a new AI-generated model of the age the outfit and the shoes are made for, fully dressed in the outfit. A child is always in a natural pose for that age.",
           "FRAMING: from the waist down to just below the feet, so no face is in the picture. Both feet are fully visible, with the footwear centred, sharp, well lit and the visual focal point. Clothes never cover the shoes. The setting fills the whole frame to every edge.",

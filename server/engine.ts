@@ -14,7 +14,14 @@ import { concurrency, fansOut, googleWidth, vertexWidth, type ImageJob } from ".
 import { all, first, run, now, uuid } from "./db";
 import { makeThumb } from "./thumbs";
 import { HiggsfieldClient, downloadImage, type GenerationJob } from "./higgsfield";
-import { manualQA, reviewWithGoogle, reviewWithOpenAI, type ReviewSubject } from "./review";
+import {
+  manualQA,
+  reviewWithGoogle,
+  reviewWithOpenAI,
+  type ReviewJob,
+  type ReviewSubject,
+} from "./review";
+import { shoeFiles } from "./shoes";
 import { estimateCost } from "@shared/pricing";
 import { notify } from "./notify";
 import {
@@ -514,7 +521,10 @@ async function storeResultBytes(
         task.source,
       );
       if (!source) throw new StudioError("Original unavailable for review.");
-      const ref = await sourceBytes(env, source);
+      const shoe = isFootwear(config.mode) ? await shoeOf(env, source) : null;
+      const originals = shoe
+        ? await Promise.all(shoe.keys.map((k) => objectBytes(env, k)))
+        : [await sourceBytes(env, source)];
       // Studio cards must show the same face as card 1.
       let identity: ImageBytes | undefined;
       if (config.mode === "1" && task.card > 1 && task.card < FABRIC_CARD) {
@@ -529,14 +539,14 @@ async function storeResultBytes(
       // A library model: the result must show the face of the profile's face sheet.
       const twin = await twinFor(env, config).catch(() => null);
       if (twin) identity = await objectBytes(env, twin.keys[0]);
+      const job: ReviewJob = { originals, result, subject, identity, details: shoe?.details };
       try {
         qa = googleKey
-          ? await reviewWithGoogle(googleKey, ref, result, subject, identity)
-          : await reviewWithOpenAI(openaiKey!, ref, result, subject, identity);
+          ? await reviewWithGoogle(googleKey, job)
+          : await reviewWithOpenAI(openaiKey!, job);
       } catch (e) {
         const oa = googleKey ? (await resolveOpenAIKey(env)).key : null;
-        if (oa && googleUnavailable(e))
-          qa = await reviewWithOpenAI(oa, ref, result, subject, identity);
+        if (oa && googleUnavailable(e)) qa = await reviewWithOpenAI(oa, job);
         else throw e;
       }
     } catch (e) {
@@ -1615,15 +1625,24 @@ async function chosenReference(
   );
 }
 
+/** The photos of the pair this photo leads, as the engine and the review get them. */
+async function shoeOf(env: Env, source: SourceRow) {
+  const parts = (await outfitParts(env, { babyOutfit: "product" }, source)).slice(
+    0,
+    MAX_EXTRA_ANGLES,
+  );
+  return { ...(await shoeFiles(env, [source, ...parts])), parts };
+}
+
 /**
- * What a footwear image is made from: the other photos of the shoe, then the references matched to
- * it, in engine order. The flat lay takes the background, the model the outfit and the scene.
+ * What a footwear image is made from: the photos of the shoe (`keys`), then the references matched
+ * to it, in engine order. The flat lay takes the background, the model the outfit and the scene.
  */
 async function footwearPlan(
   env: Env,
   task: Pick<TaskRow, "card">,
   source: SourceRow,
-): Promise<{ parts: SourceRow[]; refs: string[]; shoe: string }> {
+): Promise<{ keys: string[]; parts: SourceRow[]; refs: string[]; shoe: string; details: string }> {
   const picks = parsePicks(source.picks);
   const refs = !picks ? [] : task.card === FLATLAY_CARD ? [picks.bg] : [picks.outfit, picks.scene];
   if (!picks || !refs.every((id) => !!id))
@@ -1635,8 +1654,7 @@ async function footwearPlan(
         428,
         true,
       );
-  const parts = await outfitParts(env, { babyOutfit: "product" }, source);
-  return { parts: parts.slice(0, MAX_EXTRA_ANGLES), refs: refs as string[], shoe: picks.shoe };
+  return { ...(await shoeOf(env, source)), refs: refs as string[], shoe: picks.shoe };
 }
 
 type PackTask = TaskRow & {
@@ -2182,7 +2200,7 @@ async function promptFor(
       revision: roles.revision,
     });
   } else if (isFootwear(config.mode)) {
-    const { refs, shoe } = await footwearPlan(env, task, source);
+    const { refs, shoe, details } = await footwearPlan(env, task, source);
     // After a content checker refused the prompt, the retry leaves the written descriptions out.
     const compact = /content check/i.test(task.error ?? "");
     const flat = task.card === FLATLAY_CARD;
@@ -2197,6 +2215,7 @@ async function promptFor(
       card: task.card,
       photos: roles.outfit ?? 1,
       shoe: compact ? undefined : shoe,
+      details: compact ? undefined : details,
       ...(flat ? { background: notes[0] } : { outfit: notes[0], scene: notes[1] }),
       extra: config.prompt,
       edit,
@@ -2342,6 +2361,10 @@ async function submitTask(
   }
   if (isFootwear(config.mode)) {
     const plan = await footwearPlan(env, task, source);
+    if (plan.keys[0] !== (source.reference_key || source.key)) {
+      const main = await objectBytes(env, plan.keys[0]);
+      imageUrls[0] = await client.upload(main.bytes, main.mime);
+    }
     for (const s of plan.parts) imageUrls.push(await sourceEngineUrl(env, client, s));
     roles.outfit = imageUrls.length;
     for (const id of plan.refs) imageUrls.push(await referenceEngineUrl(env, client, id));
@@ -2563,7 +2586,7 @@ async function submitOpenAITask(
   }
   if (isFootwear(config.mode)) {
     const plan = await footwearPlan(env, task, source);
-    for (const s of plan.parts) images.push(await sourceBytes(env, s));
+    images.splice(0, 1, ...(await Promise.all(plan.keys.map((k) => objectBytes(env, k)))));
     roles.outfit = images.length;
     for (const id of plan.refs) images.push(await referenceBytes(env, id));
   }
@@ -3014,7 +3037,7 @@ async function collectReferenceKeys(
   }
   if (isFootwear(config.mode)) {
     const plan = await footwearPlan(env, task, source);
-    keys.push(...plan.parts.map((s) => s.reference_key || s.key));
+    keys.splice(0, 1, ...plan.keys);
     roles.outfit = keys.length;
     for (const id of plan.refs)
       keys.push(

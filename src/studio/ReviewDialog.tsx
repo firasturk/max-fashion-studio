@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  Footprints,
   FolderDown,
   LoaderCircle,
   RefreshCw,
@@ -115,6 +116,7 @@ export default function ReviewDialog({
   position,
   onClose,
   onRevise,
+  onMatchShoes,
   onDownload,
   onDownloadSet,
   onSaveLook,
@@ -131,6 +133,8 @@ export default function ReviewDialog({
   position?: { index: number; total: number };
   onClose: () => void;
   onRevise: (edit: string) => Promise<void>;
+  /** Footwear: make this image again with the shoes corrected to the product photos. */
+  onMatchShoes?: () => void;
   /** Save this one result to the computer; absent while there is no result yet. */
   onDownload?: () => void;
   /** Save every generated image of this product set as one ZIP; absent when the image is not in a set. */
@@ -365,6 +369,17 @@ export default function ReviewDialog({
               <button className="secondary" onClick={onVideo} disabled={busy}>
                 <Clapperboard size={17} />
                 Make video
+              </button>
+            )}
+            {onMatchShoes && (
+              <button
+                className="secondary"
+                onClick={onMatchShoes}
+                disabled={busy || inFlight}
+                title="Corrects the shoes and keeps the rest of the image. One more paid image."
+              >
+                <Footprints size={17} />
+                Match original shoes
               </button>
             )}
             <label className="field-label" htmlFor="revision">

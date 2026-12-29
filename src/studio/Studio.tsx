@@ -65,6 +65,7 @@ import {
   stemKey,
 } from "@shared/naming";
 import type {
+  QA,
   LookInfo,
   Batch,
   EngineModel,
@@ -88,6 +89,7 @@ import {
 import {
   arrangeShoes,
   footResultName,
+  matchShoesEdit,
   needsMatch,
   parsePicks,
   photoGrouping,
@@ -1779,6 +1781,16 @@ export default function Studio({ user, onSignedOut }: { user: User; onSignedOut:
           }
           onClose={() => setSelected(null)}
           onRevise={revise}
+          onMatchShoes={
+            selected?.output && isFootwear(viewConfig.mode)
+              ? () =>
+                  void revise(
+                    matchShoesEdit(
+                      selected.qa ? (JSON.parse(selected.qa) as QA).differences : undefined,
+                    ),
+                  )
+              : undefined
+          }
           onDownload={selected?.output ? () => void downloadOne(selected) : undefined}
           onDownloadSet={
             selected?.output &&

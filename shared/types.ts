@@ -76,6 +76,8 @@ export interface QA {
   /** false when the studio card does not show the same face as card 1 */
   sameFace?: boolean;
   notes: string;
+  /** Footwear: what differs from the product photos, one short phrase each. */
+  differences?: string[];
   offset?: number;
   centered?: boolean;
   automated: boolean;
